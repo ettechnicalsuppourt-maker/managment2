@@ -1,0 +1,68 @@
+<?php
+
+use App\Http\Controllers\Api\Admin\AnalyticsController;
+use App\Http\Controllers\Api\Admin\ReportController as AdminReportController;
+use App\Http\Controllers\Api\Admin\ShiftController as AdminShiftController;
+use App\Http\Controllers\Api\Admin\TaskController as AdminTaskController;
+use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\ShiftReportController;
+use App\Http\Controllers\Api\TaskCompletionController;
+use Illuminate\Support\Facades\Route;
+
+// Public Authentication Routes (No public registration allowed)
+Route::prefix('auth')->group(function () {
+    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
+});
+
+// Authenticated & Active User Routes
+Route::middleware(['auth:sanctum', 'active'])->group(function () {
+    Route::prefix('auth')->group(function () {
+        Route::get('/me', [AuthController::class, 'me']);
+        Route::post('/logout', [AuthController::class, 'logout']);
+    });
+
+    // Team Leader (and Admin preview) Shift Dashboard & Task Checklists
+    Route::get('/dashboard', [DashboardController::class, 'show']);
+    Route::post('/tasks/{task}/toggle', [TaskCompletionController::class, 'toggle']);
+    Route::patch('/tasks/{task}/notes', [TaskCompletionController::class, 'updateNotes']);
+
+    // Shift Reports (Own History & Report Generation)
+    Route::get('/reports', [ShiftReportController::class, 'index']);
+    Route::post('/reports', [ShiftReportController::class, 'store']);
+    Route::get('/reports/{report}', [ShiftReportController::class, 'show']);
+    Route::post('/reports/{report}/mark-shared', [ShiftReportController::class, 'markShared']);
+
+    // Protected Admin Routes (Strictly Admin Only)
+    Route::middleware(['admin'])->prefix('admin')->group(function () {
+        Route::get('/analytics', [AnalyticsController::class, 'index']);
+
+        // User Management
+        Route::get('/users', [AdminUserController::class, 'index']);
+        Route::post('/users', [AdminUserController::class, 'store']);
+        Route::put('/users/{user}', [AdminUserController::class, 'update']);
+        Route::patch('/users/{user}/toggle-active', [AdminUserController::class, 'toggleActive']);
+        Route::post('/users/{user}/reset-password', [AdminUserController::class, 'resetPassword']);
+        Route::delete('/users/{user}', [AdminUserController::class, 'destroy']);
+
+        // Shift Management
+        Route::get('/shifts', [AdminShiftController::class, 'index']);
+        Route::post('/shifts', [AdminShiftController::class, 'store']);
+        Route::put('/shifts/{shift}', [AdminShiftController::class, 'update']);
+        Route::delete('/shifts/{shift}', [AdminShiftController::class, 'destroy']);
+
+        // Task Management
+        Route::get('/tasks', [AdminTaskController::class, 'index']);
+        Route::post('/tasks', [AdminTaskController::class, 'store']);
+        Route::put('/tasks/{task}', [AdminTaskController::class, 'update']);
+        Route::patch('/tasks/{task}/toggle-active', [AdminTaskController::class, 'toggleActive']);
+        Route::post('/tasks/reorder', [AdminTaskController::class, 'reorder']);
+        Route::delete('/tasks/{task}', [AdminTaskController::class, 'destroy']);
+
+        // Reports Management & Export
+        Route::get('/reports', [AdminReportController::class, 'index']);
+        Route::get('/reports/export', [AdminReportController::class, 'export']);
+    });
+});

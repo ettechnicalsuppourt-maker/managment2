@@ -1,0 +1,217 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\DailyTaskCompletion;
+use App\Models\Shift;
+use App\Models\ShiftReport;
+use App\Services\OperationalDateService;
+use App\Services\ShiftReportGeneratorService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class ShiftReportController extends Controller
+{
+    public function __construct(
+        private readonly OperationalDateService $operationalDateService,
+        private readonly ShiftReportGeneratorService $reportGenerator
+    ) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $query = ShiftReport::with(['shift', 'user'])
+            ->where('user_id', $user->id)
+            ->orderByDesc('report_date')
+            ->orderByDesc('created_at');
+
+        if ($date = $request->query('date')) {
+            $query->whereDate('report_date', $date);
+        }
+
+        $reports = $query->limit(100)->get()->map(fn (ShiftReport $r) => $this->serializeReport($r));
+
+        return response()->json([
+            'reports' => $reports,
+        ]);
+    }
+
+    public function show(Request $request, ShiftReport $report): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $user->isAdmin() && (int) $report->user_id !== (int) $user->id) {
+            return response()->json([
+                'message' => 'غير مصرح لك بعرض هذا التقرير.',
+            ], 403);
+        }
+
+        $report->load(['shift', 'user']);
+
+        return response()->json([
+            'report' => $this->serializeReport($report),
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'shift_id' => ['nullable', 'integer', 'exists:shifts,id'],
+            'report_date' => ['nullable', 'date_format:Y-m-d'],
+            'include_pending' => ['sometimes', 'boolean'],
+            'additional_notes' => ['nullable', 'string', 'max:2000'],
+            'channel' => ['nullable', 'in:saved,whatsapp'],
+        ]);
+
+        if ($user->isAdmin() && ! empty($validated['shift_id'])) {
+            $shift = Shift::findOrFail($validated['shift_id']);
+        } else {
+            if (! empty($validated['shift_id']) && (int) $validated['shift_id'] !== (int) $user->assigned_shift_id) {
+                return response()->json([
+                    'message' => 'غير مصرح لك بإنشاء تقرير لشيفت غير مخصص لك.',
+                ], 403);
+            }
+            $shift = $user->assignedShift;
+        }
+
+        if (! $shift) {
+            return response()->json([
+                'message' => 'لا يوجد شيفت مخصص لإنشاء التقرير.',
+            ], 422);
+        }
+
+        $reportDate = $validated['report_date']
+            ?? $this->operationalDateService->resolveForShift($shift);
+
+        $includePending = (bool) ($validated['include_pending'] ?? false);
+        $additionalNotes = isset($validated['additional_notes'])
+            ? trim($validated['additional_notes'])
+            : null;
+        $channel = $validated['channel'] ?? 'saved';
+
+        // Snapshot actual task completions from DB at the exact moment of generation
+        $activeTasks = $shift->activeTasks()->get();
+
+        $completions = DailyTaskCompletion::where('user_id', $user->id)
+            ->where('shift_id', $shift->id)
+            ->whereDate('completion_date', $reportDate)
+            ->get()
+            ->keyBy('task_id');
+
+        $completedTasks = [];
+        $pendingTasks = [];
+
+        foreach ($activeTasks as $task) {
+            $completion = $completions->get($task->id);
+            $isCompleted = $completion && $completion->is_completed;
+
+            if ($isCompleted) {
+                $completedTasks[] = [
+                    'id' => $task->id,
+                    'title' => $task->title,
+                    'completed_at' => $completion->completed_at?->toIso8601String(),
+                    'notes' => $completion->notes,
+                ];
+            } else {
+                $pendingTasks[] = [
+                    'id' => $task->id,
+                    'title' => $task->title,
+                    'notes' => $completion?->notes,
+                ];
+            }
+        }
+
+        $totalCount = count($completedTasks) + count($pendingTasks);
+        $completedCount = count($completedTasks);
+        $percentage = $totalCount > 0 ? round(($completedCount / $totalCount) * 100, 1) : 0.0;
+
+        $reportContent = $this->reportGenerator->formatReport(
+            shift: $shift,
+            user: $user,
+            reportDate: $reportDate,
+            completedTasks: $completedTasks,
+            pendingTasks: $pendingTasks,
+            includePending: $includePending,
+            additionalNotes: $additionalNotes
+        );
+
+        $isWhatsApp = $channel === 'whatsapp';
+
+        $report = ShiftReport::create([
+            'user_id' => $user->id,
+            'shift_id' => $shift->id,
+            'report_date' => $reportDate,
+            'completed_tasks' => $completedTasks,
+            'pending_tasks' => $pendingTasks,
+            'completed_count' => $completedCount,
+            'total_tasks_count' => $totalCount,
+            'additional_notes' => $additionalNotes !== '' ? $additionalNotes : null,
+            'report_content' => $reportContent,
+            'completion_percentage' => $percentage,
+            'include_pending' => $includePending,
+            'status' => $isWhatsApp ? ShiftReport::STATUS_SHARED_WHATSAPP : ShiftReport::STATUS_SAVED,
+            'shared_via_whatsapp_at' => $isWhatsApp ? now() : null,
+        ]);
+
+        $report->load(['shift', 'user']);
+
+        return response()->json([
+            'message' => 'تم حفظ التقرير بنجاح.',
+            'report' => $this->serializeReport($report),
+            'whatsapp_url' => $this->reportGenerator->buildWhatsAppUrl($report->report_content),
+        ], 201);
+    }
+
+    public function markShared(Request $request, ShiftReport $report): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $user->isAdmin() && (int) $report->user_id !== (int) $user->id) {
+            return response()->json([
+                'message' => 'غير مصرح لك بتحديث هذا التقرير.',
+            ], 403);
+        }
+
+        $report->status = ShiftReport::STATUS_SHARED_WHATSAPP;
+        $report->shared_via_whatsapp_at = now();
+        $report->save();
+
+        $report->load(['shift', 'user']);
+
+        return response()->json([
+            'report' => $this->serializeReport($report),
+            'whatsapp_url' => $this->reportGenerator->buildWhatsAppUrl($report->report_content),
+        ]);
+    }
+
+    private function serializeReport(ShiftReport $report): array
+    {
+        return [
+            'id' => $report->id,
+            'user_id' => $report->user_id,
+            'team_leader_name' => $report->user?->name ?? '—',
+            'shift_id' => $report->shift_id,
+            'shift_name' => $report->shift?->name ?? '—',
+            'shift_hours' => $report->shift?->display_hours ?? '',
+            'report_date' => $report->report_date->format('Y-m-d'),
+            'formatted_date' => $report->report_date->format('d/m/Y'),
+            'completed_tasks' => $report->completed_tasks ?? [],
+            'pending_tasks' => $report->pending_tasks ?? [],
+            'completed_count' => $report->completed_count,
+            'total_tasks_count' => $report->total_tasks_count,
+            'pending_count' => max(0, $report->total_tasks_count - $report->completed_count),
+            'additional_notes' => $report->additional_notes,
+            'report_content' => $report->report_content,
+            'completion_percentage' => (float) $report->completion_percentage,
+            'include_pending' => (bool) $report->include_pending,
+            'status' => $report->status,
+            'shared_via_whatsapp_at' => $report->shared_via_whatsapp_at?->toIso8601String(),
+            'whatsapp_url' => $this->reportGenerator->buildWhatsAppUrl($report->report_content),
+            'created_at' => $report->created_at?->toIso8601String(),
+        ];
+    }
+}

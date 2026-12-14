@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo", "Tajawal", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --color-navy-950: #09172a;
+  --color-navy-900: #0f2744;
+  --color-navy-800: #16365d;
+  --color-navy-700: #1d4678;
+  --color-navy-600: #255a99;
+  --color-navy-100: #e7eff9;
+  --color-navy-50: #f2f6fc;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    direction: rtl;
+  }
+
+  body {
+    background-color: #f4f6f9;
+    color: #0f172a;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+/* Custom thin scrollbars for dense tables & report previews */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
