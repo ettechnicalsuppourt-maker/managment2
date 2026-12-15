@@ -49,6 +49,102 @@ export interface DashboardSummary {
   pending_tasks: number;
   completion_percentage: number;
   reports_generated_today?: number;
+  imported_lectures_count?: number;
+}
+
+export interface ImportedLecture {
+  id: number;
+  course_name: string;
+  course_identifier: string;
+  display_course_title: string;
+  badge_number: number | null;
+  lecture_number: string;
+  instructor_name: string;
+  delivery_mode: string;
+  start_time: string;
+  end_time: string;
+  session_status: string;
+  lecture_date: string;
+  operational_date: string;
+  source_image: string;
+  screenshot_upload_id: number | null;
+  imported_by_user_id: number;
+  imported_by_name: string;
+  shift_id: number;
+  imported_at: string;
+  review_status: 'confirmed' | 'manually_edited' | 'manually_added';
+  confidence_score: number | null;
+  uncertain_fields: string[];
+}
+
+export interface ExtractedLectureCard {
+  temp_id: string;
+  course_name: string;
+  course_identifier: string;
+  badge_number: number | null;
+  lecture_number: string;
+  instructor_name: string;
+  delivery_mode: string;
+  start_time: string;
+  end_time: string;
+  session_status: string;
+  lecture_date: string;
+  source_image: string;
+  screenshot_upload_id: number | null;
+  confidence_score: number;
+  uncertain_fields: string[];
+  needs_review: boolean;
+  is_duplicate: boolean;
+  duplicate_reason: 'already_imported' | 'duplicate_in_batch' | null;
+  fingerprint?: string;
+}
+
+export interface MxcScreenshotSummary {
+  upload_id: number;
+  original_filename: string;
+  status: 'processed' | 'failed';
+  provider: string | null;
+  detected_page_date: string | null;
+  detected_cards_count: number;
+  visual_layout: {
+    image_width: number | null;
+    image_height: number | null;
+    detected_rows: number;
+    detected_max_columns: number;
+    visual_cards_detected: number;
+  } | null;
+  error: string | null;
+}
+
+export interface MxcExtractResponse {
+  operational_date: string;
+  detected_page_date: string | null;
+  shift_id: number;
+  screenshots: MxcScreenshotSummary[];
+  cards: ExtractedLectureCard[];
+  summary: {
+    total_screenshots: number;
+    successful_screenshots: number;
+    failed_screenshots: number;
+    total_detected_cards: number;
+    duplicate_lectures: number;
+    requiring_manual_review: number;
+    failed_extractions: number;
+  };
+}
+
+export interface MxcImportSummary {
+  total_detected_cards: number;
+  successfully_imported: number;
+  duplicate_lectures: number;
+  requiring_manual_review: number;
+  failed_extractions: number;
+}
+
+export interface MxcImportResponse {
+  message: string;
+  summary: MxcImportSummary;
+  imported_lectures: ImportedLecture[];
 }
 
 export interface DashboardResponse {
@@ -57,6 +153,7 @@ export interface DashboardResponse {
   shift: ShiftSummary | null;
   summary: DashboardSummary;
   tasks: ChecklistTask[];
+  imported_lectures?: ImportedLecture[];
   message?: string;
 }
 
@@ -79,8 +176,17 @@ export interface ShiftReport {
   formatted_date: string;
   completed_tasks: ReportTaskSnapshot[];
   pending_tasks: ReportTaskSnapshot[];
+  imported_lectures?: Array<{
+    id?: number;
+    course_name: string;
+    course_identifier?: string;
+    display_course_title?: string;
+    lecture_number?: string;
+    instructor_name?: string;
+  }>;
   completed_count: number;
   total_tasks_count: number;
+  imported_lectures_count?: number;
   pending_count: number;
   additional_notes: string | null;
   report_content: string;

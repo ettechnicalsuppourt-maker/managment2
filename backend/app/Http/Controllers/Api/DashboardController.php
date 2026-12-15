@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DailyTaskCompletion;
+use App\Models\Lecture;
 use App\Models\Shift;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
@@ -89,6 +90,18 @@ class DashboardController extends Controller
             ->whereDate('report_date', $operationalDate)
             ->count();
 
+        $importedLectures = [];
+        if ($shift->is_overnight || $shift->code === 'night') {
+            $importedLectures = Lecture::with(['importedBy:id,name,username'])
+                ->where('shift_id', $shift->id)
+                ->whereDate('operational_date', $operationalDate)
+                ->orderBy('id')
+                ->get()
+                ->map(fn (Lecture $lecture) => MxcLectureController::serializeLecture($lecture))
+                ->values()
+                ->all();
+        }
+
         return response()->json([
             'operational_date' => $operationalDate,
             'formatted_date' => $this->operationalDateService->formatArabicDate($operationalDate),
@@ -109,8 +122,10 @@ class DashboardController extends Controller
                 'pending_tasks' => $pendingCount,
                 'completion_percentage' => $completionPercentage,
                 'reports_generated_today' => $todayReportsCount,
+                'imported_lectures_count' => count($importedLectures),
             ],
             'tasks' => $taskItems,
+            'imported_lectures' => $importedLectures,
         ]);
     }
 }

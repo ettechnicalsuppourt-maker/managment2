@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Admin\TaskController as AdminTaskController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\MxcLectureController;
 use App\Http\Controllers\Api\ShiftReportController;
 use App\Http\Controllers\Api\TaskCompletionController;
 use Illuminate\Support\Facades\Route;
@@ -34,6 +35,15 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::post('/reports', [ShiftReportController::class, 'store']);
     Route::get('/reports/{report}', [ShiftReportController::class, 'show']);
     Route::post('/reports/{report}/mark-shared', [ShiftReportController::class, 'markShared']);
+
+    // Night Shift MXC Screenshot-Based Lecture Import
+    Route::prefix('mxc')->group(function () {
+        Route::get('/lectures', [MxcLectureController::class, 'index']);
+        Route::post('/extract', [MxcLectureController::class, 'extract']);
+        Route::post('/lectures/import', [MxcLectureController::class, 'import']);
+        Route::delete('/lectures/{lecture}', [MxcLectureController::class, 'destroy']);
+        Route::get('/screenshots/{upload}', [MxcLectureController::class, 'showScreenshot']);
+    });
 
     // Protected Admin Routes (Strictly Admin Only)
     Route::middleware(['admin'])->prefix('admin')->group(function () {

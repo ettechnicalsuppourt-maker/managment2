@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DailyTaskCompletion;
+use App\Models\Lecture;
 use App\Models\Shift;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
@@ -129,6 +130,29 @@ class ShiftReportController extends Controller
         $completedCount = count($completedTasks);
         $percentage = $totalCount > 0 ? round(($completedCount / $totalCount) * 100, 1) : 0.0;
 
+        // Automatically include confirmed MXC lectures for Night Shift reports
+        $importedLectures = [];
+        if ($shift->is_overnight || $shift->code === 'night') {
+            $importedLectures = Lecture::where('shift_id', $shift->id)
+                ->whereDate('operational_date', $reportDate)
+                ->orderBy('id')
+                ->get()
+                ->map(fn (Lecture $lecture) => [
+                    'id' => $lecture->id,
+                    'course_name' => $lecture->course_name,
+                    'course_identifier' => $lecture->course_identifier ?? '',
+                    'display_course_title' => $lecture->displayCourseTitle(),
+                    'badge_number' => $lecture->badge_number,
+                    'lecture_number' => $lecture->lecture_number ?? '',
+                    'instructor_name' => $lecture->instructor_name ?? '',
+                    'lecture_date' => $lecture->lecture_date?->format('Y-m-d') ?? '',
+                    'start_time' => $lecture->start_time ?? '',
+                    'end_time' => $lecture->end_time ?? '',
+                ])
+                ->values()
+                ->all();
+        }
+
         $reportContent = $this->reportGenerator->formatReport(
             shift: $shift,
             user: $user,
@@ -136,7 +160,8 @@ class ShiftReportController extends Controller
             completedTasks: $completedTasks,
             pendingTasks: $pendingTasks,
             includePending: $includePending,
-            additionalNotes: $additionalNotes
+            additionalNotes: $additionalNotes,
+            importedLectures: $importedLectures
         );
 
         $isWhatsApp = $channel === 'whatsapp';
@@ -147,8 +172,10 @@ class ShiftReportController extends Controller
             'report_date' => $reportDate,
             'completed_tasks' => $completedTasks,
             'pending_tasks' => $pendingTasks,
+            'imported_lectures' => $importedLectures,
             'completed_count' => $completedCount,
             'total_tasks_count' => $totalCount,
+            'imported_lectures_count' => count($importedLectures),
             'additional_notes' => $additionalNotes !== '' ? $additionalNotes : null,
             'report_content' => $reportContent,
             'completion_percentage' => $percentage,
@@ -201,8 +228,10 @@ class ShiftReportController extends Controller
             'formatted_date' => $report->report_date->format('d/m/Y'),
             'completed_tasks' => $report->completed_tasks ?? [],
             'pending_tasks' => $report->pending_tasks ?? [],
+            'imported_lectures' => $report->imported_lectures ?? [],
             'completed_count' => $report->completed_count,
             'total_tasks_count' => $report->total_tasks_count,
+            'imported_lectures_count' => (int) ($report->imported_lectures_count ?? 0),
             'pending_count' => max(0, $report->total_tasks_count - $report->completed_count),
             'additional_notes' => $report->additional_notes,
             'report_content' => $report->report_content,

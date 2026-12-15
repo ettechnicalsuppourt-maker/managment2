@@ -3,6 +3,9 @@ import type {
   AdminTask,
   DashboardResponse,
   DashboardSummary,
+  ImportedLecture,
+  MxcExtractResponse,
+  MxcImportResponse,
   ShiftReport,
   ShiftSummary,
   User,
@@ -44,9 +47,10 @@ export function clearToken(): void {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
+  const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(!isFormData && options.body ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers as Record<string, string> | undefined),
   };
 
@@ -167,6 +171,60 @@ export const api = {
   markReportShared: (id: number) =>
     request<{ report: ShiftReport; whatsapp_url: string }>(`/reports/${id}/mark-shared`, {
       method: 'POST',
+    }),
+
+  // Night Shift MXC Screenshot Lecture Import
+  getMxcLectures: (params?: { date?: string; shift_id?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.shift_id) qs.set('shift_id', String(params.shift_id));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
+      operational_date: string;
+      shift_id: number;
+      total_imported: number;
+      lectures: ImportedLecture[];
+    }>(`/mxc/lectures${suffix}`);
+  },
+
+  extractMxcScreenshots: (formData: FormData) =>
+    request<MxcExtractResponse>('/mxc/extract', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  importMxcLectures: (payload: {
+    operational_date: string;
+    shift_id?: number;
+    total_detected_cards?: number;
+    failed_extractions?: number;
+    lectures: Array<{
+      course_name: string;
+      course_identifier?: string;
+      badge_number?: number | null;
+      lecture_number?: string;
+      instructor_name?: string;
+      delivery_mode?: string;
+      start_time?: string;
+      end_time?: string;
+      session_status?: string;
+      lecture_date?: string;
+      source_image?: string;
+      screenshot_upload_id?: number | null;
+      confidence_score?: number;
+      uncertain_fields?: string[];
+      review_status?: 'confirmed' | 'manually_edited' | 'manually_added';
+      needs_review?: boolean;
+    }>;
+  }) =>
+    request<MxcImportResponse>('/mxc/lectures/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteMxcLecture: (id: number) =>
+    request<{ message: string }>(`/mxc/lectures/${id}`, {
+      method: 'DELETE',
     }),
 
   // Admin: Analytics

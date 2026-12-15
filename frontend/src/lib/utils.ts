@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { ChecklistTask, ShiftSummary } from '../types';
+import type { ChecklistTask, ImportedLecture, ShiftSummary } from '../types';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -67,8 +67,17 @@ export function buildLiveArabicReport(params: {
   tasks: ChecklistTask[];
   includePending: boolean;
   additionalNotes: string;
+  importedLectures?: ImportedLecture[];
 }): string {
-  const { shift, teamLeaderName, reportDate, tasks, includePending, additionalNotes } = params;
+  const {
+    shift,
+    teamLeaderName,
+    reportDate,
+    tasks,
+    includePending,
+    additionalNotes,
+    importedLectures = [],
+  } = params;
   const formattedDate = formatIsoDateToDDMMYYYY(reportDate);
 
   const completedTasks = tasks.filter((t) => t.is_completed);
@@ -111,6 +120,25 @@ export function buildLiveArabicReport(params: {
         : `- ${task.title}`;
       lines.push(line);
     });
+  }
+
+  if (importedLectures.length > 0) {
+    lines.push('');
+    lines.push('المحاضرات التي تمت إضافتها من MXC Server:');
+    lines.push('');
+    importedLectures.forEach((lecture) => {
+      const courseTitle =
+        lecture.display_course_title?.trim() ||
+        [lecture.course_name?.trim(), lecture.course_identifier?.trim()].filter(Boolean).join(' ');
+      const parts = [
+        courseTitle,
+        lecture.lecture_number?.trim(),
+        lecture.instructor_name?.trim(),
+      ].filter(Boolean);
+      lines.push(`- ${parts.join(' – ')}`);
+    });
+    lines.push('');
+    lines.push(`إجمالي المحاضرات التي تمت إضافتها بنجاح: ${importedLectures.length}`);
   }
 
   const trimmedNotes = additionalNotes.trim();

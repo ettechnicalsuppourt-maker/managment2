@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { MxcLectureImporter } from '../components/MxcLectureImporter';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -200,6 +201,7 @@ export function TeamLeaderDashboard() {
       tasks: dashboard.tasks,
       includePending,
       additionalNotes,
+      importedLectures: dashboard.imported_lectures ?? [],
     });
   }, [dashboard, user, includePending, additionalNotes]);
 
@@ -340,6 +342,8 @@ export function TeamLeaderDashboard() {
   }
 
   const { shift, summary, tasks } = dashboard;
+  const isNightShift = shift.is_overnight || shift.code === 'night';
+  const importedLectures = dashboard.imported_lectures ?? [];
 
   return (
     <div className="space-y-6">
@@ -475,6 +479,30 @@ export function TeamLeaderDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Night Shift MXC Screenshot-Based Lecture Import */}
+      {isNightShift && (
+        <MxcLectureImporter
+          shiftId={shift.id}
+          operationalDate={dashboard.operational_date}
+          isAdmin={isAdmin}
+          importedLectures={importedLectures}
+          onLecturesChanged={(nextLectures) => {
+            setDashboard((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    imported_lectures: nextLectures,
+                    summary: {
+                      ...prev.summary,
+                      imported_lectures_count: nextLectures.length,
+                    },
+                  }
+                : prev
+            );
+          }}
+        />
+      )}
 
       {/* Main Split Grid: Task Checklist (Right/7 cols) + Report Generator (Left/5 cols) */}
       <div className="grid gap-6 lg:grid-cols-12">
