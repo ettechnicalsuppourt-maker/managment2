@@ -4,6 +4,8 @@ import type {
   ChecklistTask,
   ImportedLecture,
   ProductionReportData,
+  ShiftActivityCategory,
+  ShiftActivityItem,
   ShiftSummary,
 } from '../types';
 
@@ -61,9 +63,85 @@ export function formatArabicWeekdayDate(isoDate: string): string {
   }
 }
 
+const RELIGIOUS_INTRO = 'اللَّهُــمَّ صـَلِّ وَسَـــلِّمْ وبارك علـى سيدنا مُحمَّد♥️';
+
+function formatActivityLine(act: ShiftActivityItem): string {
+  const desc = act.description.trim();
+  const course = act.related_course?.trim() || '';
+  const lecture = act.related_lecture?.trim() || '';
+  const notes = act.notes?.trim() || '';
+
+  let line = desc;
+  if (course && !line.toLowerCase().includes(course.toLowerCase())) {
+    const suffix = lecture ? `${course} - ${lecture}` : course;
+    line += ` (${suffix})`;
+  } else if (lecture && !line.toLowerCase().includes(lecture.toLowerCase())) {
+    line += ` (${lecture})`;
+  }
+  if (notes) {
+    line += ` – ${notes}`;
+  }
+  return line;
+}
+
+function formatZoomLine(act: ShiftActivityItem): string {
+  const room = act.zoom_room?.trim() || '';
+  const course = act.related_course?.trim() || '';
+  const lecture = act.related_lecture?.trim() || '';
+  const notes = act.notes?.trim() || '';
+
+  let line = act.description.trim();
+  if (room && course) {
+    const target = lecture ? `${course} - ${lecture}` : course;
+    line = `ZOOM (${room}) 👉 ${target}`;
+  } else if (course) {
+    const target = lecture ? `${course} - ${lecture}` : course;
+    line = `ZOOM 👉 ${target}`;
+  }
+  if (notes) {
+    line += ` (${notes})`;
+  }
+  return line;
+}
+
+function formatVimeoActivityLine(act: ShiftActivityItem): string {
+  const course = act.related_course?.trim() || '';
+  const lecture = act.related_lecture?.trim() || '';
+  const url = act.vimeo_url?.trim() || '';
+  const notes = act.notes?.trim() || '';
+
+  let line = act.description.trim();
+  if (course) {
+    const core = lecture ? `${course} - ${lecture} Vimeo` : `${course} Vimeo`;
+    line = url ? `${core} (${url})` : core;
+  } else if (url && !line.includes(url)) {
+    line += ` (${url})`;
+  }
+  if (notes) {
+    line += ` – ${notes}`;
+  }
+  return line;
+}
+
+function formatEditingActivityLine(act: ShiftActivityItem): string {
+  const course = act.related_course?.trim() || '';
+  const lecture = act.related_lecture?.trim() || '';
+  const notes = act.notes?.trim() || '';
+
+  let line = act.description.trim();
+  if (course) {
+    line = lecture ? `${course} - ${lecture} مونتاج` : `${course} مونتاج`;
+  } else if (!line.includes('مونتاج')) {
+    line = `${line} (مونتاج)`;
+  }
+  if (notes) {
+    line += ` – ${notes}`;
+  }
+  return line;
+}
+
 /**
- * Generates live Arabic report preview matching the server-side ShiftReportGeneratorService.
- * Strictly includes ONLY completed tasks under "المهام التي تم تنفيذها".
+ * Generates live Reference-Based Arabic WhatsApp report preview matching ShiftReportGeneratorService.
  */
 export function buildLiveArabicReport(params: {
   shift: ShiftSummary;
@@ -74,6 +152,8 @@ export function buildLiveArabicReport(params: {
   additionalNotes: string;
   importedLectures?: ImportedLecture[];
   productionReportData?: ProductionReportData;
+  shiftActivities?: ShiftActivityItem[];
+  involvedEmployees?: string[];
 }): string {
   const {
     shift,
@@ -84,48 +164,116 @@ export function buildLiveArabicReport(params: {
     additionalNotes,
     importedLectures = [],
     productionReportData,
+    shiftActivities = [],
+    involvedEmployees = [],
   } = params;
   const formattedDate = formatIsoDateToDDMMYYYY(reportDate);
 
   const completedTasks = tasks.filter((t) => t.is_completed);
   const pendingTasks = tasks.filter((t) => !t.is_completed);
 
+  const grouped: Record<ShiftActivityCategory, ShiftActivityItem[]> = {
+    completed_tasks: [],
+    zoom_lectures: [],
+    vimeo_uploads: [],
+    edited_lectures: [],
+    course_management: [],
+    trainee_accounts: [],
+    international_exams: [],
+    instructor_coordination: [],
+    website_updates: [],
+    notes_pending: [],
+  };
+
+  shiftActivities.forEach((act) => {
+    if (act.status === 'pending' || act.status === 'follow_up') {
+      grouped.notes_pending.push(act);
+    } else if (grouped[act.category]) {
+      grouped[act.category].push(act);
+    } else {
+      grouped.completed_tasks.push(act);
+    }
+  });
+
   const lines: string[] = [
-    'تقرير العمل اليومي – Engineering Tracks',
+    RELIGIOUS_INTRO,
     '',
-    `التاريخ: ${formattedDate}`,
-    '',
-    `الشيفت: ${shift.name}`,
-    `الوقت: ${shift.display_hours}`,
-    '',
+    '*تقرير العمل اليومي – Engineering Tracks*',
+    `📅 التاريخ: ${formattedDate}`,
+    `⏰ الشيفت: ${shift.name} (${shift.display_hours})`,
     `اسم المسؤول: ${teamLeaderName}`,
     '',
-    'المهام التي تم تنفيذها:',
+    '*المهام التي تم تنفيذها:*',
     '',
   ];
 
-  if (completedTasks.length === 0) {
-    lines.push('- لا توجد مهام مكتملة حتى الآن.');
-  } else {
-    completedTasks.forEach((task, idx) => {
-      const trimmedNote = task.notes?.trim();
-      const line = trimmedNote
-        ? `${idx + 1}. ${task.title} (ملاحظة: ${trimmedNote})`
-        : `${idx + 1}. ${task.title}`;
-      lines.push(line);
-    });
+  let bulletCount = 0;
+  completedTasks.forEach((task) => {
+    bulletCount += 1;
+    const trimmedNote = task.notes?.trim();
+    lines.push(
+      trimmedNote
+        ? `${bulletCount}. ${task.title} (ملاحظة: ${trimmedNote})`
+        : `${bulletCount}. ${task.title}`
+    );
+  });
+  grouped.completed_tasks.forEach((act) => {
+    bulletCount += 1;
+    lines.push(`${bulletCount}. ${formatActivityLine(act)}`);
+  });
+
+  if (bulletCount === 0) {
+    lines.push('- لا توجد مهام مكتملة مسجّلة حتى الآن.');
+  }
+
+  if (grouped.zoom_lectures.length > 0) {
+    lines.push('');
+    lines.push('*محاضرات Zoom:*');
+    lines.push('');
+    grouped.zoom_lectures.forEach((act) => lines.push(formatZoomLine(act)));
+  }
+
+  if (grouped.vimeo_uploads.length > 0) {
+    lines.push('');
+    lines.push('*الرفع على Vimeo:*');
+    lines.push('');
+    grouped.vimeo_uploads.forEach((act) => lines.push(formatVimeoActivityLine(act)));
+  }
+
+  if (grouped.edited_lectures.length > 0) {
+    lines.push('');
+    lines.push('*المونتاج:*');
+    lines.push('');
+    grouped.edited_lectures.forEach((act) => lines.push(formatEditingActivityLine(act)));
+  }
+
+  const platformActivities = [
+    ...grouped.course_management,
+    ...grouped.trainee_accounts,
+    ...grouped.website_updates,
+    ...grouped.instructor_coordination,
+  ];
+  if (platformActivities.length > 0) {
+    lines.push('');
+    lines.push('*تحديثات الكورسات والمنصة:*');
+    lines.push('');
+    platformActivities.forEach((act) => lines.push(`- ${formatActivityLine(act)}`));
+  }
+
+  if (grouped.international_exams.length > 0) {
+    lines.push('');
+    lines.push('*الاختبارات الدولية:*');
+    lines.push('');
+    grouped.international_exams.forEach((act) => lines.push(`- ${formatActivityLine(act)}`));
   }
 
   if (includePending && pendingTasks.length > 0) {
     lines.push('');
-    lines.push('المهام غير المكتملة:');
+    lines.push('*المهام غير المكتملة:*');
     lines.push('');
     pendingTasks.forEach((task) => {
       const trimmedNote = task.notes?.trim();
-      const line = trimmedNote
-        ? `- ${task.title} (ملاحظة: ${trimmedNote})`
-        : `- ${task.title}`;
-      lines.push(line);
+      lines.push(trimmedNote ? `- ${task.title} (ملاحظة: ${trimmedNote})` : `- ${task.title}`);
     });
   }
 
@@ -220,10 +368,22 @@ export function buildLiveArabicReport(params: {
   }
 
   const trimmedNotes = additionalNotes.trim();
-  if (trimmedNotes) {
+  if (grouped.notes_pending.length > 0 || trimmedNotes) {
     lines.push('');
-    lines.push('ملاحظات إضافية:');
-    lines.push(trimmedNotes);
+    lines.push('*ملاحظات ومتابعات:*');
+    lines.push('');
+    grouped.notes_pending.forEach((act) => lines.push(`- ${formatActivityLine(act)}`));
+    if (trimmedNotes) {
+      lines.push(trimmedNotes);
+    }
+  }
+
+  const cleanEmployees = Array.from(
+    new Set([teamLeaderName, ...involvedEmployees].map((e) => e.trim()).filter(Boolean))
+  );
+  if (cleanEmployees.length > 0) {
+    lines.push('');
+    lines.push(`*فريق الشيفت:* ${cleanEmployees.join(' – ')}`);
   }
 
   return lines.join('\n');

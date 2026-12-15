@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DailyTaskCompletion;
 use App\Models\Lecture;
 use App\Models\Shift;
+use App\Models\ShiftActivity;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
@@ -106,6 +107,15 @@ class DashboardController extends Controller
 
         $productionReportData = $this->productionService->buildShiftReportProductionData($shift, $operationalDate);
 
+        $shiftActivities = ShiftActivity::where('user_id', $user->id)
+            ->where('shift_id', $shift->id)
+            ->whereDate('activity_date', $operationalDate)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (ShiftActivity $a) => ShiftActivityController::serialize($a))
+            ->values()
+            ->all();
+
         return response()->json([
             'operational_date' => $operationalDate,
             'formatted_date' => $this->operationalDateService->formatArabicDate($operationalDate),
@@ -131,6 +141,7 @@ class DashboardController extends Controller
             'tasks' => $taskItems,
             'imported_lectures' => $importedLectures,
             'production_report_data' => $productionReportData,
+            'shift_activities' => $shiftActivities,
         ]);
     }
 }

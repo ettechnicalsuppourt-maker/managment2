@@ -13,6 +13,9 @@ import type {
   ProductionActivityItem,
   ProductionCounts,
   ProductionStatus,
+  ShiftActivityCategory,
+  ShiftActivityItem,
+  ShiftActivityStatus,
   ShiftHandoverRecord,
   ShiftReport,
   ShiftSummary,
@@ -169,11 +172,54 @@ export const api = {
     report_date: string;
     include_pending: boolean;
     additional_notes: string;
+    custom_report_content?: string;
+    involved_employees?: string[];
     channel: 'saved' | 'whatsapp';
   }) =>
     request<{ message: string; report: ShiftReport; whatsapp_url: string }>('/reports', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // Dynamic Operational Shift Activities (إضافة إنجاز جديد)
+  createShiftActivity: (payload: {
+    activity_date: string;
+    shift_id?: number;
+    description: string;
+    category?: ShiftActivityCategory | 'auto';
+    related_course?: string;
+    related_lecture?: string;
+    zoom_room?: string;
+    vimeo_url?: string;
+    status?: ShiftActivityStatus;
+    notes?: string;
+  }) =>
+    request<{ message: string; activity: ShiftActivityItem }>('/shift-activities', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateShiftActivity: (
+    id: number,
+    payload: {
+      description?: string;
+      category?: ShiftActivityCategory;
+      related_course?: string;
+      related_lecture?: string;
+      zoom_room?: string;
+      vimeo_url?: string;
+      status?: ShiftActivityStatus;
+      notes?: string;
+    }
+  ) =>
+    request<{ message: string; activity: ShiftActivityItem }>(`/shift-activities/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteShiftActivity: (id: number) =>
+    request<{ message: string }>(`/shift-activities/${id}`, {
+      method: 'DELETE',
     }),
 
   markReportShared: (id: number) =>

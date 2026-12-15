@@ -312,6 +312,37 @@ export interface MxcImportResponse {
   imported_lectures: ImportedLecture[];
 }
 
+export type ShiftActivityCategory =
+  | 'completed_tasks'
+  | 'zoom_lectures'
+  | 'vimeo_uploads'
+  | 'edited_lectures'
+  | 'course_management'
+  | 'trainee_accounts'
+  | 'international_exams'
+  | 'instructor_coordination'
+  | 'website_updates'
+  | 'notes_pending';
+
+export type ShiftActivityStatus = 'completed' | 'in_progress' | 'pending' | 'follow_up';
+
+export interface ShiftActivityItem {
+  id: number;
+  user_id: number;
+  shift_id: number;
+  activity_date: string;
+  description: string;
+  category: ShiftActivityCategory;
+  category_label: string;
+  related_course: string;
+  related_lecture: string;
+  zoom_room: string;
+  vimeo_url: string;
+  status: ShiftActivityStatus;
+  notes: string;
+  created_at?: string;
+}
+
 export interface DashboardResponse {
   operational_date: string;
   formatted_date: string;
@@ -320,6 +351,7 @@ export interface DashboardResponse {
   tasks: ChecklistTask[];
   imported_lectures?: ImportedLecture[];
   production_report_data?: ProductionReportData;
+  shift_activities?: ShiftActivityItem[];
   message?: string;
 }
 

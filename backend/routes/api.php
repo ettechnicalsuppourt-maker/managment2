@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\LectureProductionController;
 use App\Http\Controllers\Api\MxcLectureController;
+use App\Http\Controllers\Api\ShiftActivityController;
 use App\Http\Controllers\Api\ShiftReportController;
 use App\Http\Controllers\Api\TaskCompletionController;
 use Illuminate\Support\Facades\Route;
@@ -32,6 +33,12 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'show']);
     Route::post('/tasks/{task}/toggle', [TaskCompletionController::class, 'toggle']);
     Route::patch('/tasks/{task}/notes', [TaskCompletionController::class, 'updateNotes']);
+
+    // Dynamic Operational Shift Activities (إضافة إنجاز جديد)
+    Route::get('/shift-activities', [ShiftActivityController::class, 'index']);
+    Route::post('/shift-activities', [ShiftActivityController::class, 'store']);
+    Route::put('/shift-activities/{activity}', [ShiftActivityController::class, 'update']);
+    Route::delete('/shift-activities/{activity}', [ShiftActivityController::class, 'destroy']);
 
     // Shift Reports (Own History & Report Generation)
     Route::get('/reports', [ShiftReportController::class, 'index']);

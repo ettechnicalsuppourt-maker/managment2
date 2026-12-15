@@ -3,20 +3,20 @@
 namespace App\Services;
 
 use App\Models\Shift;
+use App\Models\ShiftActivity;
 use App\Models\User;
 use Carbon\Carbon;
 
 class ShiftReportGeneratorService
 {
+    public const RELIGIOUS_INTRO = 'اللَّهُــمَّ صـَلِّ وَسَـــلِّمْ وبارك علـى سيدنا مُحمَّد♥️';
+
     /**
-     * Build the formatted Arabic WhatsApp report text from completed/pending task snapshots
-     * and (for Night Shift) any confirmed MXC imported lectures.
-     *
-     * Strictly includes ONLY completed tasks under "المهام التي تم تنفيذها".
-     *
-     * @param  array<int, array{id:int, title:string, completed_at:?string, notes:?string}>  $completedTasks
-     * @param  array<int, array{id:int, title:string, notes:?string}>  $pendingTasks
-     * @param  array<int, array{course_name:string, course_identifier?:?string, display_course_title?:?string, lecture_number?:?string, instructor_name?:?string}>  $importedLectures
+     * Build the reference-based Arabic WhatsApp shift report from verified DB snapshots:
+     * - Checked checklist tasks (never unchecked tasks unless includePending = true)
+     * - Dynamic employee operational activities (smartly classified into sections)
+     * - Confirmed MXC imported lectures & Cross-Shift Lecture Production records
+     * - Notes, follow-ups, and involved shift employees
      */
     public function formatReport(
         Shift $shift,
@@ -27,40 +27,135 @@ class ShiftReportGeneratorService
         bool $includePending = false,
         ?string $additionalNotes = null,
         array $importedLectures = [],
-        array $productionReportData = []
+        array $productionReportData = [],
+        array $shiftActivities = [],
+        array $involvedEmployees = []
     ): string {
         $formattedDate = Carbon::parse($reportDate)->format('d/m/Y');
 
         $lines = [
-            'تقرير العمل اليومي – Engineering Tracks',
+            self::RELIGIOUS_INTRO,
             '',
-            "التاريخ: {$formattedDate}",
-            '',
-            "الشيفت: {$shift->name}",
-            "الوقت: {$shift->display_hours}",
-            '',
+            '*تقرير العمل اليومي – Engineering Tracks*',
+            "📅 التاريخ: {$formattedDate}",
+            "⏰ الشيفت: {$shift->name} ({$shift->display_hours})",
             "اسم المسؤول: {$user->name}",
-            '',
-            'المهام التي تم تنفيذها:',
-            '',
         ];
 
-        if (count($completedTasks) === 0) {
-            $lines[] = '- لا توجد مهام مكتملة حتى الآن.';
-        } else {
-            foreach (array_values($completedTasks) as $index => $task) {
-                $num = $index + 1;
-                $line = "{$num}. {$task['title']}";
-                if (! empty($task['notes'])) {
-                    $line .= " (ملاحظة: {$task['notes']})";
-                }
-                $lines[] = $line;
+        // Partition dynamic shift activities by smart category and status
+        $grouped = [
+            ShiftActivity::CAT_COMPLETED_TASKS => [],
+            ShiftActivity::CAT_ZOOM_LECTURES => [],
+            ShiftActivity::CAT_VIMEO_UPLOADS => [],
+            ShiftActivity::CAT_EDITED_LECTURES => [],
+            ShiftActivity::CAT_COURSE_MANAGEMENT => [],
+            ShiftActivity::CAT_TRAINEE_ACCOUNTS => [],
+            ShiftActivity::CAT_INTERNATIONAL_EXAMS => [],
+            ShiftActivity::CAT_INSTRUCTOR_COORDINATION => [],
+            ShiftActivity::CAT_WEBSITE_UPDATES => [],
+            ShiftActivity::CAT_NOTES_PENDING => [],
+        ];
+
+        foreach ($shiftActivities as $act) {
+            $status = (string) ($act['status'] ?? ShiftActivity::STATUS_COMPLETED);
+            $category = (string) ($act['category'] ?? ShiftActivity::CAT_COMPLETED_TASKS);
+
+            // Pending / follow-up issues always go under Notes & Follow-ups (never described as completed)
+            if (in_array($status, [ShiftActivity::STATUS_PENDING, ShiftActivity::STATUS_FOLLOW_UP], true)) {
+                $grouped[ShiftActivity::CAT_NOTES_PENDING][] = $act;
+                continue;
+            }
+
+            if (array_key_exists($category, $grouped)) {
+                $grouped[$category][] = $act;
+            } else {
+                $grouped[ShiftActivity::CAT_COMPLETED_TASKS][] = $act;
             }
         }
 
+        // 1. Completed Tasks (Checked checklist tasks + general completed dynamic activities)
+        $lines[] = '';
+        $lines[] = '*المهام التي تم تنفيذها:*';
+        $lines[] = '';
+
+        $completedBulletCount = 0;
+        foreach (array_values($completedTasks) as $index => $task) {
+            $completedBulletCount++;
+            $line = "{$completedBulletCount}. {$task['title']}";
+            if (! empty($task['notes'])) {
+                $line .= " (ملاحظة: {$task['notes']})";
+            }
+            $lines[] = $line;
+        }
+        foreach ($grouped[ShiftActivity::CAT_COMPLETED_TASKS] as $act) {
+            $completedBulletCount++;
+            $lines[] = "{$completedBulletCount}. ".$this->formatActivityLine($act);
+        }
+
+        if ($completedBulletCount === 0) {
+            $lines[] = '- لا توجد مهام مكتملة مسجّلة حتى الآن.';
+        }
+
+        // 2. Zoom Section: ZOOM (room) 👉 Course - Lecture
+        if (count($grouped[ShiftActivity::CAT_ZOOM_LECTURES]) > 0) {
+            $lines[] = '';
+            $lines[] = '*محاضرات Zoom:*';
+            $lines[] = '';
+            foreach ($grouped[ShiftActivity::CAT_ZOOM_LECTURES] as $act) {
+                $lines[] = $this->formatZoomLine($act);
+            }
+        }
+
+        // 3. Vimeo Section (from dynamic vimeo activities — verified uploads only)
+        if (count($grouped[ShiftActivity::CAT_VIMEO_UPLOADS]) > 0) {
+            $lines[] = '';
+            $lines[] = '*الرفع على Vimeo:*';
+            $lines[] = '';
+            foreach ($grouped[ShiftActivity::CAT_VIMEO_UPLOADS] as $act) {
+                $lines[] = $this->formatVimeoActivityLine($act);
+            }
+        }
+
+        // 4. Editing Section (edited lectures NOT yet uploaded to Vimeo)
+        if (count($grouped[ShiftActivity::CAT_EDITED_LECTURES]) > 0) {
+            $lines[] = '';
+            $lines[] = '*المونتاج:*';
+            $lines[] = '';
+            foreach ($grouped[ShiftActivity::CAT_EDITED_LECTURES] as $act) {
+                $lines[] = $this->formatEditingActivityLine($act);
+            }
+        }
+
+        // 5. Courses & Platform Updates (Course Management + Trainee Accounts + Website Updates + Instructor Coordination)
+        $platformActivities = array_merge(
+            $grouped[ShiftActivity::CAT_COURSE_MANAGEMENT],
+            $grouped[ShiftActivity::CAT_TRAINEE_ACCOUNTS],
+            $grouped[ShiftActivity::CAT_WEBSITE_UPDATES],
+            $grouped[ShiftActivity::CAT_INSTRUCTOR_COORDINATION]
+        );
+        if (count($platformActivities) > 0) {
+            $lines[] = '';
+            $lines[] = '*تحديثات الكورسات والمنصة:*';
+            $lines[] = '';
+            foreach ($platformActivities as $act) {
+                $lines[] = '- '.$this->formatActivityLine($act);
+            }
+        }
+
+        // 6. International Exams Section
+        if (count($grouped[ShiftActivity::CAT_INTERNATIONAL_EXAMS]) > 0) {
+            $lines[] = '';
+            $lines[] = '*الاختبارات الدولية:*';
+            $lines[] = '';
+            foreach ($grouped[ShiftActivity::CAT_INTERNATIONAL_EXAMS] as $act) {
+                $lines[] = '- '.$this->formatActivityLine($act);
+            }
+        }
+
+        // 7. Pending Checklist Tasks (only if explicitly requested)
         if ($includePending && count($pendingTasks) > 0) {
             $lines[] = '';
-            $lines[] = 'المهام غير المكتملة:';
+            $lines[] = '*المهام غير المكتملة:*';
             $lines[] = '';
             foreach ($pendingTasks as $task) {
                 $line = "- {$task['title']}";
@@ -71,6 +166,7 @@ class ShiftReportGeneratorService
             }
         }
 
+        // 8. MXC Server Confirmed Imported Lectures (Night Shift)
         if (count($importedLectures) > 0) {
             $lines[] = '';
             $lines[] = 'المحاضرات التي تمت إضافتها من MXC Server:';
@@ -93,7 +189,7 @@ class ShiftReportGeneratorService
             $lines[] = 'إجمالي المحاضرات التي تمت إضافتها بنجاح: '.count($importedLectures);
         }
 
-        // Cross-Shift Lecture Production Tracker sections
+        // 9. Cross-Shift Lecture Production Tracker sections (DB-verified)
         $prodType = $productionReportData['shift_type'] ?? null;
 
         if ($prodType === 'night') {
@@ -194,14 +290,124 @@ class ShiftReportGeneratorService
             }
         }
 
+        // 10. Notes & Follow-ups (pending issues + additional notes preserved verbatim)
+        $pendingNotes = $grouped[ShiftActivity::CAT_NOTES_PENDING];
         $trimmedNotes = $additionalNotes !== null ? trim($additionalNotes) : '';
-        if ($trimmedNotes !== '') {
+        if (count($pendingNotes) > 0 || $trimmedNotes !== '') {
             $lines[] = '';
-            $lines[] = 'ملاحظات إضافية:';
-            $lines[] = $trimmedNotes;
+            $lines[] = '*ملاحظات ومتابعات:*';
+            $lines[] = '';
+            foreach ($pendingNotes as $act) {
+                $lines[] = '- '.$this->formatActivityLine($act);
+            }
+            if ($trimmedNotes !== '') {
+                $lines[] = $trimmedNotes;
+            }
+        }
+
+        // 11. Employees involved in the shift (never fabricated)
+        $cleanEmployees = array_values(array_unique(array_filter(array_map(
+            fn ($e) => trim((string) $e),
+            array_merge([$user->name], $involvedEmployees)
+        ))));
+        if (count($cleanEmployees) > 0) {
+            $lines[] = '';
+            $lines[] = '*فريق الشيفت:* '.implode(' – ', $cleanEmployees);
         }
 
         return implode("\n", $lines);
+    }
+
+    private function formatZoomLine(array $act): string
+    {
+        $room = trim((string) ($act['zoom_room'] ?? ''));
+        $course = trim((string) ($act['related_course'] ?? ''));
+        $lecture = trim((string) ($act['related_lecture'] ?? ''));
+        $desc = trim((string) ($act['description'] ?? ''));
+        $notes = trim((string) ($act['notes'] ?? ''));
+
+        if ($room !== '' && $course !== '') {
+            $target = $lecture !== '' ? "{$course} - {$lecture}" : $course;
+            $line = "ZOOM ({$room}) 👉 {$target}";
+        } elseif ($course !== '') {
+            $target = $lecture !== '' ? "{$course} - {$lecture}" : $course;
+            $line = "ZOOM 👉 {$target}";
+        } else {
+            $line = $desc;
+        }
+
+        if ($notes !== '') {
+            $line .= " ({$notes})";
+        }
+
+        return $line;
+    }
+
+    private function formatVimeoActivityLine(array $act): string
+    {
+        $course = trim((string) ($act['related_course'] ?? ''));
+        $lecture = trim((string) ($act['related_lecture'] ?? ''));
+        $url = trim((string) ($act['vimeo_url'] ?? ''));
+        $desc = trim((string) ($act['description'] ?? ''));
+        $notes = trim((string) ($act['notes'] ?? ''));
+
+        if ($course !== '') {
+            $core = $lecture !== '' ? "{$course} - {$lecture} Vimeo" : "{$course} Vimeo";
+            $line = $url !== '' ? "{$core} ({$url})" : $core;
+        } else {
+            $line = $desc;
+            if ($url !== '' && ! str_contains($line, $url)) {
+                $line .= " ({$url})";
+            }
+        }
+
+        if ($notes !== '') {
+            $line .= " – {$notes}";
+        }
+
+        return $line;
+    }
+
+    private function formatEditingActivityLine(array $act): string
+    {
+        $course = trim((string) ($act['related_course'] ?? ''));
+        $lecture = trim((string) ($act['related_lecture'] ?? ''));
+        $desc = trim((string) ($act['description'] ?? ''));
+        $notes = trim((string) ($act['notes'] ?? ''));
+
+        if ($course !== '') {
+            $line = $lecture !== '' ? "{$course} - {$lecture} مونتاج" : "{$course} مونتاج";
+        } else {
+            $line = str_contains($desc, 'مونتاج') ? $desc : "{$desc} (مونتاج)";
+        }
+
+        if ($notes !== '') {
+            $line .= " – {$notes}";
+        }
+
+        return $line;
+    }
+
+    private function formatActivityLine(array $act): string
+    {
+        $desc = trim((string) ($act['description'] ?? ''));
+        $course = trim((string) ($act['related_course'] ?? ''));
+        $lecture = trim((string) ($act['related_lecture'] ?? ''));
+        $notes = trim((string) ($act['notes'] ?? ''));
+
+        $line = $desc;
+        if ($course !== '' && ! str_contains(mb_strtolower($line), mb_strtolower($course))) {
+            $suffix = $lecture !== '' ? "{$course} - {$lecture}" : $course;
+            $line .= " ({$suffix})";
+        } elseif ($lecture !== '' && ! str_contains(mb_strtolower($line), mb_strtolower($lecture))) {
+            $line .= " ({$lecture})";
+        }
+
+        if ($notes !== '') {
+            $line .= " – {$notes}";
+        }
+
+        return $line;
     }
 
     public function buildWhatsAppUrl(string $reportContent): string

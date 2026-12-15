@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DailyTaskCompletion;
 use App\Models\Lecture;
 use App\Models\Shift;
+use App\Models\ShiftActivity;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
@@ -67,6 +68,9 @@ class ShiftReportController extends Controller
             'report_date' => ['nullable', 'date_format:Y-m-d'],
             'include_pending' => ['sometimes', 'boolean'],
             'additional_notes' => ['nullable', 'string', 'max:2000'],
+            'custom_report_content' => ['nullable', 'string', 'max:20000'],
+            'involved_employees' => ['nullable', 'array', 'max:20'],
+            'involved_employees.*' => ['string', 'max:120'],
             'channel' => ['nullable', 'in:saved,whatsapp'],
         ]);
 
@@ -157,17 +161,39 @@ class ShiftReportController extends Controller
 
         $productionReportData = $this->productionService->buildShiftReportProductionData($shift, $reportDate);
 
-        $reportContent = $this->reportGenerator->formatReport(
-            shift: $shift,
-            user: $user,
-            reportDate: $reportDate,
-            completedTasks: $completedTasks,
-            pendingTasks: $pendingTasks,
-            includePending: $includePending,
-            additionalNotes: $additionalNotes,
-            importedLectures: $importedLectures,
-            productionReportData: $productionReportData
-        );
+        $shiftActivities = ShiftActivity::where('user_id', $user->id)
+            ->where('shift_id', $shift->id)
+            ->whereDate('activity_date', $reportDate)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (ShiftActivity $a) => ShiftActivityController::serialize($a))
+            ->values()
+            ->all();
+
+        $involvedEmployees = array_values(array_filter(array_map(
+            fn ($name) => trim((string) $name),
+            $validated['involved_employees'] ?? []
+        )));
+
+        $customContent = isset($validated['custom_report_content'])
+            ? trim((string) $validated['custom_report_content'])
+            : '';
+
+        $reportContent = $customContent !== ''
+            ? $customContent
+            : $this->reportGenerator->formatReport(
+                shift: $shift,
+                user: $user,
+                reportDate: $reportDate,
+                completedTasks: $completedTasks,
+                pendingTasks: $pendingTasks,
+                includePending: $includePending,
+                additionalNotes: $additionalNotes,
+                importedLectures: $importedLectures,
+                productionReportData: $productionReportData,
+                shiftActivities: $shiftActivities,
+                involvedEmployees: $involvedEmployees
+            );
 
         $isWhatsApp = $channel === 'whatsapp';
 
@@ -178,6 +204,8 @@ class ShiftReportController extends Controller
             'completed_tasks' => $completedTasks,
             'pending_tasks' => $pendingTasks,
             'imported_lectures' => $importedLectures,
+            'shift_activities' => $shiftActivities,
+            'involved_employees' => array_values(array_unique(array_merge([$user->name], $involvedEmployees))),
             'completed_count' => $completedCount,
             'total_tasks_count' => $totalCount,
             'imported_lectures_count' => count($importedLectures),

@@ -13,12 +13,16 @@ import {
   MessageCircle,
   MessageSquarePlus,
   Moon,
+  Pencil,
+  RefreshCw,
   Save,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { LectureProductionTracker } from '../components/LectureProductionTracker';
 import { MxcLectureImporter } from '../components/MxcLectureImporter';
+import { ShiftActivitiesPanel } from '../components/ShiftActivitiesPanel';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -51,6 +55,9 @@ export function TeamLeaderDashboard() {
   // Report generator states
   const [includePending, setIncludePending] = useState<boolean>(false);
   const [additionalNotes, setAdditionalNotes] = useState<string>('');
+  const [involvedEmployeesText, setInvolvedEmployeesText] = useState<string>('');
+  const [isEditingReport, setIsEditingReport] = useState<boolean>(false);
+  const [editedReportText, setEditedReportText] = useState<string | null>(null);
   const [reportSubmitting, setReportSubmitting] = useState<'copy' | 'whatsapp' | 'save' | null>(
     null
   );
@@ -194,6 +201,15 @@ export function TeamLeaderDashboard() {
     }
   };
 
+  const involvedEmployeesList = useMemo(
+    () =>
+      involvedEmployeesText
+        .split(/[,،\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [involvedEmployeesText]
+  );
+
   const liveReportText = useMemo(() => {
     if (!dashboard?.shift || !user) return '';
     return buildLiveArabicReport({
@@ -205,8 +221,18 @@ export function TeamLeaderDashboard() {
       additionalNotes,
       importedLectures: dashboard.imported_lectures ?? [],
       productionReportData: dashboard.production_report_data,
+      shiftActivities: dashboard.shift_activities ?? [],
+      involvedEmployees: involvedEmployeesList,
     });
-  }, [dashboard, user, includePending, additionalNotes]);
+  }, [dashboard, user, includePending, additionalNotes, involvedEmployeesList]);
+
+  const effectiveReportText = editedReportText !== null ? editedReportText : liveReportText;
+
+  const handleRegenerateReport = () => {
+    setEditedReportText(null);
+    setIsEditingReport(false);
+    toast('تم إعادة توليد التقرير تلقائياً من أحدث المهام والإنجازات.', 'info');
+  };
 
   const handleCopyReport = async () => {
     if (!dashboard?.shift) return;
@@ -217,6 +243,8 @@ export function TeamLeaderDashboard() {
         report_date: dashboard.operational_date,
         include_pending: includePending,
         additional_notes: additionalNotes,
+        custom_report_content: editedReportText !== null ? editedReportText : undefined,
+        involved_employees: involvedEmployeesList,
         channel: 'saved',
       });
       const copied = await copyTextToClipboard(res.report.report_content);
@@ -253,6 +281,8 @@ export function TeamLeaderDashboard() {
         report_date: dashboard.operational_date,
         include_pending: includePending,
         additional_notes: additionalNotes,
+        custom_report_content: editedReportText !== null ? editedReportText : undefined,
+        involved_employees: involvedEmployeesList,
         channel: 'whatsapp',
       });
       setDashboard((prev) =>
@@ -293,6 +323,8 @@ export function TeamLeaderDashboard() {
         report_date: dashboard.operational_date,
         include_pending: includePending,
         additional_notes: additionalNotes,
+        custom_report_content: editedReportText !== null ? editedReportText : undefined,
+        involved_employees: involvedEmployeesList,
         channel: 'saved',
       });
       setDashboard((prev) =>
@@ -536,10 +568,11 @@ export function TeamLeaderDashboard() {
         />
       )}
 
-      {/* Main Split Grid: Task Checklist (Right/7 cols) + Report Generator (Left/5 cols) */}
+      {/* Main Split Grid: Task Checklist + Dynamic Activities (Right/7 cols) + Report Generator (Left/5 cols) */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Daily Task Checklist */}
-        <section className="rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-7">
+        {/* Daily Task Checklist + Dynamic Operational Activities */}
+        <div className="space-y-6 lg:col-span-7">
+        <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
             <div>
               <h2 className="text-base font-extrabold text-navy-900">
@@ -711,6 +744,20 @@ export function TeamLeaderDashboard() {
           )}
         </section>
 
+        {/* Dynamic Operational Activities (إضافة إنجاز جديد) */}
+        <ShiftActivitiesPanel
+          shiftId={shift.id}
+          operationalDate={dashboard.operational_date}
+          isAdmin={isAdmin}
+          activities={dashboard.shift_activities ?? []}
+          onActivitiesChanged={(nextActivities) => {
+            setDashboard((prev) =>
+              prev ? { ...prev, shift_activities: nextActivities } : prev
+            );
+          }}
+        />
+        </div>
+
         {/* Automatic WhatsApp Report Generator */}
         <section className="flex flex-col rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-5">
           <div className="border-b border-slate-200 bg-navy-900 px-5 py-4 text-white rounded-t-2xl">
@@ -757,20 +804,78 @@ export function TeamLeaderDashboard() {
               />
             </div>
 
-            {/* Live Arabic Report Preview */}
+            <div>
+              <label
+                htmlFor="involved-employees"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
+              >
+                <Users className="h-3.5 w-3.5 text-navy-700" />
+                <span>فريق الشيفت المشارك (اختياري – افصل الأسماء بفاصلة)</span>
+              </label>
+              <input
+                id="involved-employees"
+                type="text"
+                value={involvedEmployeesText}
+                onChange={(e) => setInvolvedEmployeesText(e.target.value)}
+                placeholder="مثال: أحمد علي، محمد سامي"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none transition focus:border-navy-700"
+              />
+            </div>
+
+            {/* Live & Editable Arabic Report Preview */}
             <div className="flex flex-1 flex-col">
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-navy-900">
                   <FileText className="h-3.5 w-3.5" />
-                  معاينة التقرير الجاهز للإرسال
+                  معاينة وتعديل التقرير الجاهز لـ WhatsApp
                 </span>
-                <span className="text-[11px] font-medium text-slate-500">
-                  يتحدث تلقائياً عند تحديد المهام
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleRegenerateReport}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                    title="إعادة توليد التقرير تلقائياً"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>توليد التقرير</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isEditingReport && editedReportText === null) {
+                        setEditedReportText(liveReportText);
+                      }
+                      setIsEditingReport((v) => !v);
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition',
+                      isEditingReport
+                        ? 'bg-navy-900 text-white'
+                        : 'border border-navy-200 bg-navy-50 text-navy-900 hover:bg-navy-100'
+                    )}
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>{isEditingReport ? 'عرض المعاينة' : 'تعديل النص'}</span>
+                  </button>
+                </div>
               </div>
-              <pre className="max-h-80 flex-1 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 font-sans text-xs leading-6 text-slate-800">
-                {liveReportText}
-              </pre>
+              {isEditingReport ? (
+                <textarea
+                  rows={14}
+                  value={effectiveReportText}
+                  onChange={(e) => setEditedReportText(e.target.value)}
+                  className="max-h-96 flex-1 rounded-xl border-2 border-navy-400 bg-white p-3.5 font-sans text-xs leading-6 text-slate-900 outline-none"
+                />
+              ) : (
+                <pre className="max-h-80 flex-1 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 font-sans text-xs leading-6 text-slate-800">
+                  {effectiveReportText}
+                </pre>
+              )}
+              {editedReportText !== null && (
+                <p className="mt-1 text-[11px] font-semibold text-amber-700">
+                  تم تعديل نص التقرير يدوياً (سيُحفظ النص المعدّل كنسخة ثابتة دون تعديل سجلات المهام).
+                </p>
+              )}
             </div>
 
             {/* Action Buttons */}
