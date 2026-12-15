@@ -167,7 +167,8 @@ export function buildLiveArabicReport(params: {
       lines.push('المحاضرات التي تم رفعها على Vimeo:');
       lines.push('');
       completedUploads.forEach((item) => {
-        const parts = [item.course_title, item.lecture_number, item.vimeo_url].filter(Boolean);
+        const vimeoDetail = item.vimeo_url?.trim() || 'تم الرفع على Vimeo';
+        const parts = [item.course_title, item.lecture_number, vimeoDetail].filter(Boolean);
         lines.push(`- ${parts.join(' – ')}`);
       });
     }
@@ -200,7 +201,8 @@ export function buildLiveArabicReport(params: {
       lines.push('المحاضرات التي تم رفعها على Vimeo:');
       lines.push('');
       uploadedVimeo.forEach((item) => {
-        const parts = [item.course_title, item.lecture_number, item.vimeo_url].filter(Boolean);
+        const vimeoDetail = item.vimeo_url?.trim() || 'تم الرفع على Vimeo';
+        const parts = [item.course_title, item.lecture_number, vimeoDetail].filter(Boolean);
         lines.push(`- ${parts.join(' – ')}`);
       });
     }

@@ -277,12 +277,22 @@ class CrossShiftProductionWorkflowTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('conflicts.0.assigned_to_name', $eveningLead->name);
 
-        // Invalid (non-Vimeo) URL MUST be rejected with 422
+        // Invalid (non-Vimeo) URL MUST be rejected with 422 when a URL is supplied
         $this->actingAs($eveningLead, 'sanctum')
             ->postJson("/api/production/{$production->id}/vimeo", [
                 'vimeo_url' => 'https://youtube.com/watch?v=dQw4w9WgXcQ',
             ])
             ->assertStatus(422);
+
+        // Marking as uploaded to Vimeo WITHOUT any URL or Vimeo ID MUST succeed
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson("/api/production/{$production->id}/vimeo", [
+                'production_notes' => 'اترفعت على Vimeo',
+            ])
+            ->assertOk()
+            ->assertJsonPath('item.status', LectureProduction::STATUS_UPLOADED_TO_VIMEO)
+            ->assertJsonPath('item.vimeo_url', '')
+            ->assertJsonPath('item.vimeo_video_id', '');
 
         // Admin can explicitly reassign to eveningPeer and export CSV
         $this->actingAs($admin, 'sanctum')

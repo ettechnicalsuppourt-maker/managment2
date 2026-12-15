@@ -98,7 +98,6 @@ export function LectureProductionTracker({
   // Vimeo Upload Modal
   const [vimeoTarget, setVimeoTarget] = useState<LectureProductionItem | null>(null);
   const [vimeoUrl, setVimeoUrl] = useState('');
-  const [vimeoVideoId, setVimeoVideoId] = useState('');
   const [vimeoNotes, setVimeoNotes] = useState('');
   const [savingVimeo, setSavingVimeo] = useState(false);
 
@@ -215,22 +214,16 @@ export function LectureProductionTracker({
   const openVimeoModal = (item: LectureProductionItem) => {
     setVimeoTarget(item);
     setVimeoUrl(item.vimeo_url || '');
-    setVimeoVideoId(item.vimeo_video_id || '');
     setVimeoNotes(item.production_notes || '');
   };
 
   const handleSubmitVimeo = async () => {
     if (!vimeoTarget) return;
-    if (!vimeoUrl.trim()) {
-      toast('يرجى إدخال رابط الفيديو على Vimeo.', 'error');
-      return;
-    }
 
     setSavingVimeo(true);
     try {
       const res = await api.markProductionUploadedToVimeo(vimeoTarget.id, {
-        vimeo_url: vimeoUrl.trim(),
-        vimeo_video_id: vimeoVideoId.trim() || undefined,
+        vimeo_url: vimeoUrl.trim() || undefined,
         production_notes: vimeoNotes.trim() || undefined,
         shift_id: isAdmin ? shiftId : undefined,
       });
@@ -240,7 +233,7 @@ export function LectureProductionTracker({
       onQueueMutated?.();
     } catch (err) {
       toast(
-        err instanceof ApiError ? err.message : 'تعذر حفظ رابط Vimeo.',
+        err instanceof ApiError ? err.message : 'تعذر تأكيد الرفع على Vimeo.',
         'error'
       );
     } finally {
@@ -425,11 +418,20 @@ export function LectureProductionTracker({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-bold text-purple-700 hover:underline"
-                dir="ltr"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
-                <span>Vimeo {item.vimeo_video_id ? `#${item.vimeo_video_id}` : 'Link'}</span>
+                <span>تم الرفع على Vimeo</span>
               </a>
+              <div className="text-[10px] text-slate-500">
+                رفع: {item.uploaded_by_name || '—'}
+              </div>
+            </div>
+          ) : item.status === 'uploaded_to_vimeo' || item.uploaded_at ? (
+            <div className="space-y-0.5">
+              <span className="inline-flex items-center gap-1 font-bold text-purple-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>تم الرفع على Vimeo</span>
+              </span>
               <div className="text-[10px] text-slate-500">
                 رفع: {item.uploaded_by_name || '—'}
               </div>
@@ -462,10 +464,10 @@ export function LectureProductionTracker({
                   type="button"
                   onClick={() => openVimeoModal(item)}
                   className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-purple-700"
-                  title="تسجيل رابط Vimeo"
+                  title="تأكيد الرفع على Vimeo"
                 >
                   <UploadCloud className="h-3 w-3" />
-                  <span>Vimeo</span>
+                  <span>تم الرفع على Vimeo</span>
                 </button>
 
                 {item.status === 'uploaded_to_vimeo' && (
@@ -672,7 +674,7 @@ export function LectureProductionTracker({
                     <th className="px-3 py-3">حالة الإنتاج</th>
                     <th className="px-3 py-3">رُفعت بواسطة</th>
                     <th className="px-3 py-3">المسؤول عن الإنتاج</th>
-                    <th className="px-3 py-3">رابط Vimeo</th>
+                    <th className="px-3 py-3">حالة الرفع على Vimeo</th>
                     <th className="px-3 py-3">إجراءات</th>
                   </tr>
                 </thead>
@@ -703,7 +705,7 @@ export function LectureProductionTracker({
                       <th className="px-3 py-2.5">الحالة</th>
                       <th className="px-3 py-2.5">رُفعت بواسطة</th>
                       <th className="px-3 py-2.5">المسؤول</th>
-                      <th className="px-3 py-2.5">رابط Vimeo</th>
+                      <th className="px-3 py-2.5">حالة الرفع على Vimeo</th>
                       <th className="px-3 py-2.5">إجراءات</th>
                     </tr>
                   </thead>
@@ -833,40 +835,27 @@ export function LectureProductionTracker({
             </div>
 
             <div className="space-y-4 p-5">
+              <div className="rounded-xl border border-purple-200 bg-purple-50/70 p-3 text-xs font-semibold text-purple-900">
+                سيتم تسجيل الحالة كـ «تم الرفع على Vimeo» باسمك ووقت الرفع الحالي مباشرة، دون الحاجة لإدخال Vimeo ID أو رابط.
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  رابط الفيديو على Vimeo (مطلوب) *
+                  رابط الفيديو على Vimeo (اختياري)
                 </label>
                 <input
                   type="url"
                   dir="ltr"
                   value={vimeoUrl}
                   onChange={(e) => setVimeoUrl(e.target.value)}
-                  placeholder="https://vimeo.com/123456789"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-purple-600"
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  يجب أن يكون رابط فيديو صالح على منصة Vimeo (vimeo.com أو player.vimeo.com).
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Vimeo Video ID (اختياري – يُستخرج تلقائياً من الرابط)
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={vimeoVideoId}
-                  onChange={(e) => setVimeoVideoId(e.target.value)}
-                  placeholder="123456789"
+                  placeholder="https://vimeo.com/123456789 (اختياري)"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-purple-600"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  ملاحظات الإنتاج (Production Notes)
+                  ملاحظات الإنتاج (اختياري)
                 </label>
                 <textarea
                   rows={3}

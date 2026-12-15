@@ -118,10 +118,13 @@ class ShiftReportGeneratorService
                 $lines[] = 'المحاضرات التي تم رفعها على Vimeo:';
                 $lines[] = '';
                 foreach ($completedUploads as $item) {
+                    $vimeoDetail = trim((string) ($item['vimeo_url'] ?? '')) !== ''
+                        ? trim((string) $item['vimeo_url'])
+                        : 'تم الرفع على Vimeo';
                     $parts = array_values(array_filter([
                         trim((string) ($item['course_title'] ?? '')),
                         trim((string) ($item['lecture_number'] ?? '')),
-                        trim((string) ($item['vimeo_url'] ?? '')),
+                        $vimeoDetail,
                     ], fn ($p) => $p !== ''));
                     $lines[] = '- '.implode(' – ', $parts);
                 }
@@ -163,10 +166,13 @@ class ShiftReportGeneratorService
                 $lines[] = 'المحاضرات التي تم رفعها على Vimeo:';
                 $lines[] = '';
                 foreach ($uploadedVimeo as $item) {
+                    $vimeoDetail = trim((string) ($item['vimeo_url'] ?? '')) !== ''
+                        ? trim((string) $item['vimeo_url'])
+                        : 'تم الرفع على Vimeo';
                     $parts = array_values(array_filter([
                         trim((string) ($item['course_title'] ?? '')),
                         trim((string) ($item['lecture_number'] ?? '')),
-                        trim((string) ($item['vimeo_url'] ?? '')),
+                        $vimeoDetail,
                     ], fn ($p) => $p !== ''));
                     $lines[] = '- '.implode(' – ', $parts);
                 }

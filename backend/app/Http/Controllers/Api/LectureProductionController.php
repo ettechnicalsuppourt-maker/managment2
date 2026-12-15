@@ -285,17 +285,21 @@ class LectureProductionController extends Controller
         }
 
         $validated = $request->validate([
-            'vimeo_url' => ['required', 'string', 'max:500'],
+            'vimeo_url' => ['nullable', 'string', 'max:500'],
             'vimeo_video_id' => ['nullable', 'string', 'max:64'],
             'production_notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        $vimeoCheck = LectureProduction::validateVimeoUrl($validated['vimeo_url']);
-        if (! $vimeoCheck['valid']) {
-            return response()->json([
-                'message' => 'يرجى إدخال رابط Vimeo صحيح (مثل https://vimeo.com/123456789).',
-                'errors' => ['vimeo_url' => ['الرابط يجب أن يكون رابط فيديو صالح على منصة Vimeo.']],
-            ], 422);
+        $rawUrl = isset($validated['vimeo_url']) ? trim((string) $validated['vimeo_url']) : '';
+        $vimeoCheck = ['valid' => true, 'video_id' => null];
+        if ($rawUrl !== '') {
+            $vimeoCheck = LectureProduction::validateVimeoUrl($rawUrl);
+            if (! $vimeoCheck['valid']) {
+                return response()->json([
+                    'message' => 'يرجى إدخال رابط Vimeo صحيح (مثل https://vimeo.com/123456789) أو تركه فارغاً.',
+                    'errors' => ['vimeo_url' => ['الرابط يجب أن يكون رابط فيديو صالح على منصة Vimeo.']],
+                ], 422);
+            }
         }
 
         $user = $request->user();
@@ -306,6 +310,7 @@ class LectureProductionController extends Controller
         DB::transaction(function () use (
             $production,
             $validated,
+            $rawUrl,
             $vimeoCheck,
             $user,
             $shift,
@@ -337,10 +342,10 @@ class LectureProductionController extends Controller
                 $locked->production_started_at = now();
             }
 
-            $locked->vimeo_url = trim($validated['vimeo_url']);
+            $locked->vimeo_url = $rawUrl !== '' ? $rawUrl : $locked->vimeo_url;
             $locked->vimeo_video_id = ! empty($validated['vimeo_video_id'])
                 ? trim((string) $validated['vimeo_video_id'])
-                : $vimeoCheck['video_id'];
+                : ($vimeoCheck['video_id'] ?? $locked->vimeo_video_id);
             $locked->uploaded_by_user_id = $user->id;
             $locked->uploaded_at = now();
             $locked->status = LectureProduction::STATUS_UPLOADED_TO_VIMEO;
@@ -374,7 +379,7 @@ class LectureProductionController extends Controller
         ]);
 
         return response()->json([
-            'message' => 'تم تسجيل رابط Vimeo وتحديث حالة المحاضرة إلى «تم الرفع على Vimeo».',
+            'message' => 'تم تحديث حالة المحاضرة إلى «تم الرفع على Vimeo» بنجاح.',
             'item' => $this->productionService->serializeProduction($production),
         ]);
     }
@@ -394,16 +399,6 @@ class LectureProductionController extends Controller
             'vimeo_url' => ['nullable', 'string', 'max:500'],
             'production_notes' => ['nullable', 'string', 'max:2000'],
         ]);
-
-        if ($validated['status'] === LectureProduction::STATUS_UPLOADED_TO_VIMEO) {
-            $urlToCheck = $validated['vimeo_url'] ?? $production->vimeo_url;
-            $vimeoCheck = LectureProduction::validateVimeoUrl($urlToCheck);
-            if (! $vimeoCheck['valid']) {
-                return response()->json([
-                    'message' => 'يجب إدخال رابط Vimeo صحيح قبل تحويل الحالة إلى «تم الرفع على Vimeo».',
-                ], 422);
-            }
-        }
 
         if (! empty($validated['vimeo_url'])) {
             $vimeoCheck = LectureProduction::validateVimeoUrl($validated['vimeo_url']);
@@ -458,6 +453,13 @@ class LectureProductionController extends Controller
                 $locked->assigned_shift_id = $shift?->id ?? $user->assigned_shift_id;
                 if ($locked->production_started_at === null) {
                     $locked->production_started_at = now();
+                }
+            } elseif ($newStatus === LectureProduction::STATUS_UPLOADED_TO_VIMEO) {
+                $locked->uploaded_by_user_id = $user->id;
+                $locked->uploaded_at = now();
+                if ($locked->assigned_to_user_id === null) {
+                    $locked->assigned_to_user_id = $user->id;
+                    $locked->assigned_shift_id = $shift?->id ?? $user->assigned_shift_id;
                 }
             } elseif ($newStatus === LectureProduction::STATUS_COMPLETED) {
                 $locked->completed_by_user_id = $user->id;

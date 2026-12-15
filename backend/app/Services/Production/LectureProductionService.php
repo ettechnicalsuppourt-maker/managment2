@@ -224,9 +224,6 @@ class LectureProductionService
                 if (! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
                     return false;
                 }
-                if (empty($p->vimeo_url)) {
-                    return false;
-                }
                 $uploadedToday = $p->uploaded_at?->format('Y-m-d') === $reportDate
                     || $p->operational_date?->format('Y-m-d') === $reportDate;
                 $byEvening = $p->assigned_shift_id === $shift->id

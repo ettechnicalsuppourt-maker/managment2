@@ -341,7 +341,7 @@ export function AdminProductionPage() {
                 <th className="px-3 py-3">الحالة</th>
                 <th className="px-3 py-3">رُفعت بواسطة</th>
                 <th className="px-3 py-3">المسؤول عن الإنتاج</th>
-                <th className="px-3 py-3">رابط Vimeo</th>
+                <th className="px-3 py-3">الرفع على Vimeo</th>
                 <th className="px-3 py-3">إجراءات المدير</th>
               </tr>
             </thead>
@@ -391,11 +391,12 @@ export function AdminProductionPage() {
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 font-bold text-purple-700 hover:underline"
-                        dir="ltr"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Vimeo {item.vimeo_video_id ? `#${item.vimeo_video_id}` : ''}</span>
+                        <span>تم الرفع على Vimeo</span>
                       </a>
+                    ) : item.status === 'uploaded_to_vimeo' || item.uploaded_at ? (
+                      <span className="font-bold text-purple-700">تم الرفع على Vimeo</span>
                     ) : (
                       <span className="text-slate-400">—</span>
                     )}

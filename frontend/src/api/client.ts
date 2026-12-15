@@ -291,7 +291,7 @@ export const api = {
 
   markProductionUploadedToVimeo: (
     productionId: number,
-    payload: { vimeo_url: string; vimeo_video_id?: string; production_notes?: string; shift_id?: number }
+    payload: { vimeo_url?: string; production_notes?: string; shift_id?: number }
   ) =>
     request<{ message: string; item: LectureProductionItem }>(`/production/${productionId}/vimeo`, {
       method: 'POST',
