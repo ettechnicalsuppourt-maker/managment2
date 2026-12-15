@@ -7,6 +7,7 @@ import type {
   ShiftActivityCategory,
   ShiftActivityItem,
   ShiftSummary,
+  ZoomReportData,
 } from '../types';
 
 export function cn(...inputs: ClassValue[]) {
@@ -152,6 +153,7 @@ export function buildLiveArabicReport(params: {
   additionalNotes: string;
   importedLectures?: ImportedLecture[];
   productionReportData?: ProductionReportData;
+  zoomReportData?: ZoomReportData;
   shiftActivities?: ShiftActivityItem[];
   involvedEmployees?: string[];
 }): string {
@@ -164,6 +166,7 @@ export function buildLiveArabicReport(params: {
     additionalNotes,
     importedLectures = [],
     productionReportData,
+    zoomReportData,
     shiftActivities = [],
     involvedEmployees = [],
   } = params;
@@ -294,6 +297,29 @@ export function buildLiveArabicReport(params: {
     });
     lines.push('');
     lines.push(`إجمالي المحاضرات التي تمت إضافتها بنجاح: ${importedLectures.length}`);
+  }
+
+  // Night Shift Confirmed & Pending Zoom Links
+  const confirmedZoom = zoomReportData?.confirmed_links ?? [];
+  if (confirmedZoom.length > 0) {
+    lines.push('');
+    lines.push('*ZOOM LINKS*');
+    lines.push('');
+    confirmedZoom.forEach((z) => {
+      const label = z.lecture_number ? `${z.course_title} - ${z.lecture_number}` : z.course_title;
+      lines.push(`ZOOM (${z.zoom_room_number}) 👉 ${label}`);
+    });
+  }
+
+  const pendingZoom = zoomReportData?.pending_links ?? [];
+  if (pendingZoom.length > 0) {
+    lines.push('');
+    lines.push('*محاضرات لم يتم إنشاء Zoom Links لها:*');
+    lines.push('');
+    pendingZoom.forEach((z) => {
+      const label = z.lecture_number ? `${z.course_title} - ${z.lecture_number}` : z.course_title;
+      lines.push(`- ${label}`);
+    });
   }
 
   // Cross-Shift Production Report sections

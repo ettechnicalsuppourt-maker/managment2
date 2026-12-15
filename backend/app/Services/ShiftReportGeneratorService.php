@@ -29,7 +29,8 @@ class ShiftReportGeneratorService
         array $importedLectures = [],
         array $productionReportData = [],
         array $shiftActivities = [],
-        array $involvedEmployees = []
+        array $involvedEmployees = [],
+        array $zoomReportData = []
     ): string {
         $formattedDate = Carbon::parse($reportDate)->format('d/m/Y');
 
@@ -187,6 +188,34 @@ class ShiftReportGeneratorService
             }
             $lines[] = '';
             $lines[] = 'إجمالي المحاضرات التي تمت إضافتها بنجاح: '.count($importedLectures);
+        }
+
+        // Night Shift Confirmed Zoom Links & Pending Zoom Links
+        $confirmedZoom = $zoomReportData['confirmed_links'] ?? [];
+        if (count($confirmedZoom) > 0) {
+            $lines[] = '';
+            $lines[] = '*ZOOM LINKS*';
+            $lines[] = '';
+            foreach ($confirmedZoom as $z) {
+                $room = $z['zoom_room_number'];
+                $course = trim((string) ($z['course_title'] ?? ''));
+                $lec = trim((string) ($z['lecture_number'] ?? ''));
+                $label = $lec !== '' ? "{$course} - {$lec}" : $course;
+                $lines[] = "ZOOM ({$room}) 👉 {$label}";
+            }
+        }
+
+        $pendingZoom = $zoomReportData['pending_links'] ?? [];
+        if (count($pendingZoom) > 0) {
+            $lines[] = '';
+            $lines[] = '*محاضرات لم يتم إنشاء Zoom Links لها:*';
+            $lines[] = '';
+            foreach ($pendingZoom as $z) {
+                $course = trim((string) ($z['course_title'] ?? ''));
+                $lec = trim((string) ($z['lecture_number'] ?? ''));
+                $label = $lec !== '' ? "{$course} - {$lec}" : $course;
+                $lines[] = "- {$label}";
+            }
         }
 
         // 9. Cross-Shift Lecture Production Tracker sections (DB-verified)

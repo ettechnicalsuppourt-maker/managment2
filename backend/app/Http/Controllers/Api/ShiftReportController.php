@@ -12,6 +12,7 @@ use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
 use App\Services\ShiftReportGeneratorService;
+use App\Services\Zoom\ZoomAssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -20,7 +21,8 @@ class ShiftReportController extends Controller
     public function __construct(
         private readonly OperationalDateService $operationalDateService,
         private readonly ShiftReportGeneratorService $reportGenerator,
-        private readonly LectureProductionService $productionService
+        private readonly LectureProductionService $productionService,
+        private readonly ZoomAssignmentService $zoomService
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -161,6 +163,9 @@ class ShiftReportController extends Controller
         }
 
         $productionReportData = $this->productionService->buildShiftReportProductionData($shift, $reportDate);
+        $zoomReportData = ($shift->is_overnight || $shift->code === 'night')
+            ? $this->zoomService->buildNightShiftReportZoomData($reportDate)
+            : [];
 
         $shiftActivities = ShiftActivity::where('user_id', $user->id)
             ->where('shift_id', $shift->id)
@@ -193,7 +198,8 @@ class ShiftReportController extends Controller
                 importedLectures: $importedLectures,
                 productionReportData: $productionReportData,
                 shiftActivities: $shiftActivities,
-                involvedEmployees: $involvedEmployees
+                involvedEmployees: $involvedEmployees,
+                zoomReportData: $zoomReportData
             );
 
         $isWhatsApp = $channel === 'whatsapp';

@@ -20,6 +20,8 @@ import type {
   ShiftReport,
   ShiftSummary,
   User,
+  ZoomActivityItem,
+  ZoomDashboardResponse,
 } from '../types';
 
 const TOKEN_KEY = 'et_auth_token';
@@ -707,4 +709,71 @@ export const api = {
       '/admin/storage/mxc-screenshots/cleanup',
       { method: 'POST' }
     ),
+
+  // Night Shift Zoom Link Assignment Tracker
+  getZoomDashboard: (date?: string) => {
+    const suffix = date ? `?date=${encodeURIComponent(date)}` : '';
+    return request<ZoomDashboardResponse>(`/zoom/dashboard${suffix}`);
+  },
+
+  assignZoomLink: async (
+    lectureId: number,
+    payload: {
+      zoom_room_number: number;
+      meeting_url: string;
+      status?: 'created' | 'needs_update';
+      notes?: string;
+    }
+  ) => {
+    const token = getStoredToken();
+    const response = await fetch(`${API_BASE}/zoom/lectures/${lectureId}/assign`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      const err = new ApiError(data?.message || 'تعذر تعيين روم Zoom.', response.status, data?.errors) as ApiError & {
+        conflict?: {
+          course_title: string;
+          lecture_number: string;
+          start_time: string;
+          end_time: string;
+          zoom_room_number: number;
+        };
+        available_rooms?: Array<{ room_number: number; name: string }>;
+      };
+      err.conflict = data?.conflict;
+      err.available_rooms = data?.available_rooms;
+      throw err;
+    }
+    return data as { message: string; assignment: unknown };
+  },
+
+  cancelZoomAssignment: (assignmentId: number, notes?: string) =>
+    request<{ message: string }>(`/zoom/assignments/${assignmentId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    }),
+
+  restoreZoomAssignment: (assignmentId: number, notes?: string) =>
+    request<{ message: string }>(`/zoom/assignments/${assignmentId}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    }),
+
+  getZoomActivity: (assignmentId: number) =>
+    request<{ assignment_id: number; activities: ZoomActivityItem[] }>(
+      `/zoom/assignments/${assignmentId}/activity`
+    ),
+
+  undoZoomActivity: (assignmentId: number, activityId: number, reason?: string) =>
+    request<{ message: string }>(`/zoom/assignments/${assignmentId}/activity/${activityId}/undo`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || undefined }),
+    }),
 };

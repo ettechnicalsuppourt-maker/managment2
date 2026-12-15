@@ -67,6 +67,11 @@ class Lecture extends Model
         return $this->hasOne(LectureProduction::class, 'lecture_id');
     }
 
+    public function zoomAssignment(): HasOne
+    {
+        return $this->hasOne(LectureZoomAssignment::class, 'lecture_id');
+    }
+
     /**
      * Build a deterministic normalized fingerprint for duplicate detection.
      */

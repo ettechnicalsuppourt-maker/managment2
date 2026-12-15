@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\MxcLectureController;
 use App\Http\Controllers\Api\ShiftActivityController;
 use App\Http\Controllers\Api\ShiftReportController;
 use App\Http\Controllers\Api\TaskCompletionController;
+use App\Http\Controllers\Api\ZoomAssignmentController;
 use Illuminate\Support\Facades\Route;
 
 // Public Authentication Routes (No public registration allowed)
@@ -68,6 +69,16 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::post('/handover', [LectureProductionController::class, 'handoverStore']);
     });
 
+    // Night Shift Zoom Link Assignment Tracker (Cross-Shift View + Night/Admin Manage)
+    Route::prefix('zoom')->group(function () {
+        Route::get('/dashboard', [ZoomAssignmentController::class, 'dashboard']);
+        Route::post('/lectures/{lecture}/assign', [ZoomAssignmentController::class, 'assign']);
+        Route::post('/assignments/{assignment}/cancel', [ZoomAssignmentController::class, 'cancel']);
+        Route::post('/assignments/{assignment}/restore', [ZoomAssignmentController::class, 'restore']);
+        Route::get('/assignments/{assignment}/activity', [ZoomAssignmentController::class, 'activity']);
+        Route::post('/assignments/{assignment}/activity/{activity}/undo', [ZoomAssignmentController::class, 'undoActivity']);
+    });
+
     // Protected Admin Routes (Strictly Admin Only)
     Route::middleware(['admin'])->prefix('admin')->group(function () {
         Route::get('/analytics', [AnalyticsController::class, 'index']);
@@ -106,5 +117,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         // MXC Screenshot Storage Management & Retention Cleanup
         Route::get('/storage/mxc-screenshots', [AdminStorageController::class, 'index']);
         Route::post('/storage/mxc-screenshots/cleanup', [AdminStorageController::class, 'runCleanup']);
+
+        // Zoom Rooms Configuration (Zoom 0 .. Zoom 11+)
+        Route::get('/zoom-rooms', [ZoomAssignmentController::class, 'adminRoomsIndex']);
+        Route::post('/zoom-rooms', [ZoomAssignmentController::class, 'adminRoomsStore']);
+        Route::put('/zoom-rooms/{room}', [ZoomAssignmentController::class, 'adminRoomsUpdate']);
     });
 });

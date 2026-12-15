@@ -356,6 +356,102 @@ export interface ShiftActivityItem {
   created_at?: string;
 }
 
+export type ZoomAssignmentStatus = 'pending' | 'created' | 'needs_update' | 'cancelled';
+
+export interface ZoomRoomAvailability {
+  id: number;
+  room_number: number;
+  name: string;
+  account_label: string | null;
+  is_occupied: boolean;
+  assignments_count: number;
+  assignments: Array<{
+    assignment_id: number;
+    lecture_id: number;
+    course_title: string;
+    lecture_number: string;
+    instructor_name: string;
+    start_time: string;
+    end_time: string;
+    meeting_url: string;
+    status: ZoomAssignmentStatus;
+    created_by_name: string;
+  }>;
+}
+
+export interface ZoomLectureRow {
+  lecture_id: number;
+  course_name: string;
+  course_identifier: string;
+  display_course_title: string;
+  lecture_number: string;
+  instructor_name: string;
+  lecture_date: string;
+  operational_date: string;
+  start_time: string;
+  end_time: string;
+  assignment_id: number | null;
+  status: ZoomAssignmentStatus;
+  status_label: string;
+  zoom_room_number: number | null;
+  meeting_url: string;
+  notes: string;
+  created_by_name: string;
+  updated_by_name: string;
+  created_at: string | null;
+  updated_at: string | null;
+  cancelled_at: string | null;
+}
+
+export interface ZoomDashboardResponse {
+  operational_date: string;
+  can_manage: boolean;
+  summary: {
+    total_lectures: number;
+    created: number;
+    pending: number;
+    needs_update: number;
+    cancelled: number;
+    rooms_total: number;
+    rooms_occupied: number;
+    rooms_available: number;
+  };
+  rooms: ZoomRoomAvailability[];
+  lectures: ZoomLectureRow[];
+}
+
+export interface ZoomActivityItem {
+  id: number;
+  action: string;
+  action_label: string;
+  from_status: string | null;
+  to_status: string | null;
+  user_name: string;
+  notes: string | null;
+  is_reversed: boolean;
+  reversed_at: string | null;
+  reversed_by_name: string | null;
+  reversal_reason: string | null;
+  can_undo: boolean;
+  undo_blocked_reason: string | null;
+  created_at: string;
+}
+
+export interface ZoomReportData {
+  confirmed_links?: Array<{
+    lecture_id: number;
+    zoom_room_number: number;
+    course_title: string;
+    lecture_number: string;
+    meeting_url: string;
+  }>;
+  pending_links?: Array<{
+    lecture_id: number;
+    course_title: string;
+    lecture_number: string;
+  }>;
+}
+
 export interface DashboardResponse {
   operational_date: string;
   formatted_date: string;
@@ -364,6 +460,7 @@ export interface DashboardResponse {
   tasks: ChecklistTask[];
   imported_lectures?: ImportedLecture[];
   production_report_data?: ProductionReportData;
+  zoom_report_data?: ZoomReportData;
   shift_activities?: ShiftActivityItem[];
   message?: string;
 }

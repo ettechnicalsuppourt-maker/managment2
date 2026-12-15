@@ -12,6 +12,7 @@ class DatabaseSeeder extends Seeder
             ShiftSeeder::class,
             TaskSeeder::class,
             UserSeeder::class,
+            ZoomRoomSeeder::class,
         ]);
     }
 }

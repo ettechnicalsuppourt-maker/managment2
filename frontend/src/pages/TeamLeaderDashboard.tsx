@@ -23,6 +23,7 @@ import { api, ApiError } from '../api/client';
 import { LectureProductionTracker } from '../components/LectureProductionTracker';
 import { MxcLectureImporter } from '../components/MxcLectureImporter';
 import { ShiftActivitiesPanel } from '../components/ShiftActivitiesPanel';
+import { ZoomLinksManager } from '../components/ZoomLinksManager';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -221,6 +222,7 @@ export function TeamLeaderDashboard() {
       additionalNotes,
       importedLectures: dashboard.imported_lectures ?? [],
       productionReportData: dashboard.production_report_data,
+      zoomReportData: dashboard.zoom_report_data,
       shiftActivities: dashboard.shift_activities ?? [],
       involvedEmployees: involvedEmployeesList,
     });
@@ -552,6 +554,15 @@ export function TeamLeaderDashboard() {
           }}
         />
       )}
+
+      {/* Night Shift Zoom Link Assignment Tracker (Full Manage for Night/Admin, Read-Only for Evening/Morning) */}
+      <ZoomLinksManager
+        operationalDate={dashboard.operational_date}
+        refreshSignal={productionRefreshKey}
+        onZoomChanged={() => {
+          void fetchDashboard({ date: dashboard.operational_date, shift_id: selectedShiftId });
+        }}
+      />
 
       {/* Cross-Shift Lecture Production Tracker & Handover (Evening & Night Shifts) */}
       {(isNightShift || isEveningShift) && (
