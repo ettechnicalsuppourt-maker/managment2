@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
+import { AdminMxcStoragePanel } from '../../components/AdminMxcStoragePanel';
 import { useToast } from '../../context/ToastContext';
 import { cn } from '../../lib/utils';
 import type { AdminAnalytics } from '../../types';
@@ -342,6 +343,9 @@ export function AdminDashboardPage() {
           </table>
         </div>
       </section>
+
+      {/* MXC Screenshot Weekly Retention & Storage Management */}
+      <AdminMxcStoragePanel />
     </div>
   );
 }

@@ -94,7 +94,7 @@ class MxcLectureController extends Controller
 
         $disk = (string) config('mxc.storage.disk', 'local');
         $baseDir = trim((string) config('mxc.storage.directory', 'mxc-screenshots'), '/');
-        $retentionDays = max(1, (int) config('mxc.storage.retention_days', 90));
+        $retentionDays = max(1, (int) config('mxc.storage.retention_days', 7));
 
         // Load existing DB fingerprints for this operational date & shift to flag already-imported duplicates
         $existingDbFingerprints = Lecture::where('shift_id', $shift->id)

@@ -6,8 +6,10 @@ import type {
   HandoverSummary,
   ImportedLecture,
   LectureProductionItem,
+  MxcCleanupLogItem,
   MxcExtractResponse,
   MxcImportResponse,
+  MxcStorageStats,
   ProductionActivityItem,
   ProductionCounts,
   ProductionStatus,
@@ -639,4 +641,14 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(url);
   },
+
+  // Admin: MXC Screenshot Storage Management & Cleanup
+  getAdminMxcStorage: () =>
+    request<{ storage: MxcStorageStats }>('/admin/storage/mxc-screenshots'),
+
+  runAdminMxcCleanup: () =>
+    request<{ message: string; cleanup_log: MxcCleanupLogItem; storage: MxcStorageStats }>(
+      '/admin/storage/mxc-screenshots/cleanup',
+      { method: 'POST' }
+    ),
 };

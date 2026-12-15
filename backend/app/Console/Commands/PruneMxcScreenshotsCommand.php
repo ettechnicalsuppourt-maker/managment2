@@ -2,34 +2,31 @@
 
 namespace App\Console\Commands;
 
-use App\Models\MxcScreenshotUpload;
+use App\Services\Mxc\MxcScreenshotCleanupService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Storage;
 
 class PruneMxcScreenshotsCommand extends Command
 {
-    protected $signature = 'mxc:prune-screenshots';
+    protected $signature = 'mxc:prune-screenshots {--source=scheduled : Trigger source (scheduled or cli)}';
 
-    protected $description = 'Prune expired MXC audit screenshots according to the configured storage retention policy.';
+    protected $description = 'Safely delete original MXC screenshot files older than the configured retention period while preserving all database and lecture records.';
 
-    public function handle(): int
+    public function handle(MxcScreenshotCleanupService $cleanupService): int
     {
-        $expired = MxcScreenshotUpload::whereNotNull('expires_at')
-            ->where('expires_at', '<=', now())
-            ->where('extraction_status', '!=', MxcScreenshotUpload::STATUS_PRUNED)
-            ->get();
-
-        $prunedCount = 0;
-
-        foreach ($expired as $upload) {
-            if (Storage::disk($upload->disk)->exists($upload->stored_path)) {
-                Storage::disk($upload->disk)->delete($upload->stored_path);
-            }
-            $upload->update(['extraction_status' => MxcScreenshotUpload::STATUS_PRUNED]);
-            $prunedCount++;
+        $source = (string) ($this->option('source') ?: 'scheduled');
+        if (! in_array($source, ['scheduled', 'cli'], true)) {
+            $source = 'cli';
         }
 
-        $this->info("Pruned {$prunedCount} expired MXC audit screenshot(s).");
+        $log = $cleanupService->runCleanup(triggerSource: $source);
+
+        $kbRecovered = round($log->bytes_recovered / 1024, 2);
+
+        $this->info(
+            "MXC screenshot cleanup completed (retention: {$log->retention_days} days): "
+            ."scanned={$log->files_scanned}, deleted={$log->files_deleted}, "
+            ."skipped={$log->files_skipped}, recovered={$kbRecovered} KB."
+        );
 
         return self::SUCCESS;
     }

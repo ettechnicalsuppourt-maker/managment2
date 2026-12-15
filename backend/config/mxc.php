@@ -31,7 +31,7 @@ return [
     'storage' => [
         'disk' => env('MXC_SCREENSHOT_DISK', 'local'),
         'directory' => 'mxc-screenshots',
-        'retention_days' => (int) env('MXC_SCREENSHOT_RETENTION_DAYS', 90),
+        'retention_days' => (int) env('MXC_SCREENSHOT_RETENTION_DAYS', 7),
         'max_upload_size_kb' => (int) env('MXC_MAX_UPLOAD_SIZE_KB', 10240),
         'max_files_per_batch' => (int) env('MXC_MAX_FILES_PER_BATCH', 10),
     ],

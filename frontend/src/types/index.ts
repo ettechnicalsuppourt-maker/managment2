@@ -213,6 +213,34 @@ export interface ProductionReportData {
   remaining_for_next_shift?: ProductionReportItem[];
 }
 
+export interface MxcCleanupLogItem {
+  id: number;
+  executed_at: string;
+  trigger_source: 'scheduled' | 'manual' | 'cli';
+  triggered_by_name: string;
+  retention_days: number;
+  files_scanned: number;
+  files_deleted: number;
+  bytes_recovered: number;
+  files_skipped: number;
+  skipped_reasons: Record<string, number>;
+  errors: Array<{ upload_id: number; filename: string; error: string }>;
+}
+
+export interface MxcStorageStats {
+  retention_days: number;
+  timezone: string;
+  schedule_description: string;
+  total_uploaded: number;
+  total_storage_bytes: number;
+  scheduled_for_deletion: number;
+  already_deleted: number;
+  retained_by_safety: number;
+  last_cleanup: MxcCleanupLogItem | null;
+  next_scheduled_cleanup: string;
+  recent_logs: MxcCleanupLogItem[];
+}
+
 export interface ExtractedLectureCard {
   temp_id: string;
   course_name: string;

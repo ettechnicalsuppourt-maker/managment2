@@ -8,5 +8,7 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-// Enforce MXC audit screenshot retention policy automatically every day at 03:00
-Schedule::command('mxc:prune-screenshots')->dailyAt('03:00');
+// Enforce weekly MXC audit screenshot retention policy every Sunday at 03:00 AM
+Schedule::command('mxc:prune-screenshots --source=scheduled')
+    ->weeklyOn(0, '03:00')
+    ->timezone(config('app.timezone', 'UTC'));

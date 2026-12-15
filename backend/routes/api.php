@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Admin\AnalyticsController;
 use App\Http\Controllers\Api\Admin\AdminProductionController;
+use App\Http\Controllers\Api\Admin\AdminStorageController;
 use App\Http\Controllers\Api\Admin\ReportController as AdminReportController;
 use App\Http\Controllers\Api\Admin\ShiftController as AdminShiftController;
 use App\Http\Controllers\Api\Admin\TaskController as AdminTaskController;
@@ -93,5 +94,9 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::get('/production', [AdminProductionController::class, 'index']);
         Route::post('/production/{production}/reassign', [AdminProductionController::class, 'reassign']);
         Route::get('/production/export', [AdminProductionController::class, 'export']);
+
+        // MXC Screenshot Storage Management & Retention Cleanup
+        Route::get('/storage/mxc-screenshots', [AdminStorageController::class, 'index']);
+        Route::post('/storage/mxc-screenshots/cleanup', [AdminStorageController::class, 'runCleanup']);
     });
 });

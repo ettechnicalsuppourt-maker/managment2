@@ -295,16 +295,36 @@ class MxcLectureImportTest extends TestCase
             'original_filename' => 'old.png',
             'stored_path' => 'mxc-screenshots/2026-01-01/old.png',
             'disk' => 'local',
+            'file_size' => 17,
             'sha256_hash' => hash('sha256', 'dummy-image-bytes'),
+            'detected_cards_count' => 1,
             'extraction_status' => MxcScreenshotUpload::STATUS_PROCESSED,
             'expires_at' => now()->subDay(),
+        ]);
+        $upload->created_at = now()->subDays(10);
+        $upload->save();
+
+        Lecture::create([
+            'course_name' => 'PMP',
+            'course_identifier' => '595',
+            'lecture_number' => 'محاضرة رقم 4',
+            'instructor_name' => 'عمرو طلعت',
+            'operational_date' => '2026-01-01',
+            'imported_by_user_id' => $nightLead->id,
+            'shift_id' => $nightShift->id,
+            'screenshot_upload_id' => $upload->id,
+            'source_image' => 'old.png',
+            'imported_at' => now()->subDays(10),
+            'review_status' => Lecture::REVIEW_CONFIRMED,
+            'fingerprint' => hash('sha256', 'pmp-595-old'),
         ]);
 
         $this->artisan('mxc:prune-screenshots')
             ->assertExitCode(0);
 
         $this->assertFalse(Storage::disk('local')->exists('mxc-screenshots/2026-01-01/old.png'));
-        $this->assertSame(MxcScreenshotUpload::STATUS_PRUNED, $upload->fresh()->extraction_status);
+        $this->assertSame(MxcScreenshotUpload::STATUS_DELETED_BY_RETENTION, $upload->fresh()->extraction_status);
+        $this->assertNotNull($upload->fresh()->file_deleted_at);
     }
 
     public function test_unauthenticated_and_cross_user_access_controls(): void

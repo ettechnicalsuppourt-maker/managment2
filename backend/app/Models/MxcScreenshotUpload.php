@@ -9,8 +9,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class MxcScreenshotUpload extends Model
 {
     public const STATUS_PROCESSED = 'processed';
+    public const STATUS_PENDING = 'pending';
     public const STATUS_FAILED = 'failed';
     public const STATUS_PRUNED = 'pruned';
+    public const STATUS_DELETED_BY_RETENTION = 'deleted_by_retention_policy';
 
     protected $fillable = [
         'user_id',
@@ -30,6 +32,7 @@ class MxcScreenshotUpload extends Model
         'extraction_status',
         'extraction_error',
         'expires_at',
+        'file_deleted_at',
     ];
 
     protected function casts(): array
@@ -42,6 +45,7 @@ class MxcScreenshotUpload extends Model
             'image_height' => 'integer',
             'detected_cards_count' => 'integer',
             'expires_at' => 'datetime',
+            'file_deleted_at' => 'datetime',
         ];
     }
 
