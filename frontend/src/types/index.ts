@@ -143,14 +143,27 @@ export interface ProductionCounts {
 export interface ProductionActivityItem {
   id: number;
   action: string;
+  action_label?: string;
   from_status: string | null;
   to_status: string | null;
+  previous_values?: Record<string, unknown> | null;
+  new_values?: Record<string, unknown> | null;
+  user_id?: number | null;
   user_name: string;
   shift_name: string;
   assigned_from_name: string | null;
   assigned_to_name: string | null;
   vimeo_url: string | null;
   notes: string | null;
+  is_reversed?: boolean;
+  reversed_at?: string | null;
+  reversed_by_name?: string | null;
+  reversal_reason?: string | null;
+  reversed_activity_id?: number | null;
+  is_reported?: boolean;
+  reported_in_shift_report_id?: number | null;
+  can_undo?: boolean;
+  undo_blocked_reason?: string | null;
   created_at: string;
 }
 

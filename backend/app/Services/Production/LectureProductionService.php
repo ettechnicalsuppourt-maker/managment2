@@ -8,10 +8,29 @@ use App\Models\LectureProductionActivity;
 use App\Models\Shift;
 use App\Models\ShiftHandover;
 use App\Models\User;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class LectureProductionService
 {
+    /**
+     * Capture the reversible production state snapshot for audit & rollback.
+     */
+    public function captureStateSnapshot(LectureProduction $p): array
+    {
+        return [
+            'status' => $p->status,
+            'assigned_to_user_id' => $p->assigned_to_user_id,
+            'assigned_shift_id' => $p->assigned_shift_id,
+            'production_started_at' => $p->production_started_at?->toDateTimeString(),
+            'uploaded_by_user_id' => $p->uploaded_by_user_id,
+            'vimeo_url' => $p->vimeo_url,
+            'vimeo_video_id' => $p->vimeo_video_id,
+            'uploaded_at' => $p->uploaded_at?->toDateTimeString(),
+            'completed_by_user_id' => $p->completed_by_user_id,
+            'completed_at' => $p->completed_at?->toDateTimeString(),
+            'production_notes' => $p->production_notes,
+        ];
+    }
     /**
      * Create a production queue record for a confirmed lecture if one does not already exist.
      *
@@ -40,9 +59,11 @@ class LectureProductionService
             production: $production,
             user: $user,
             shiftId: $shiftId,
-            action: 'submitted',
+            action: LectureProductionActivity::ACTION_SUBMITTED,
             fromStatus: null,
             toStatus: LectureProduction::STATUS_PENDING,
+            previousValues: null,
+            newValues: $this->captureStateSnapshot($production),
             notes: 'تم رفع المحاضرة إلى قائمة الإنتاج من MXC Server.'
         );
 
@@ -60,7 +81,10 @@ class LectureProductionService
         ?int $assignedToUserId = null,
         ?string $vimeoUrl = null,
         ?string $notes = null,
-        ?array $metadata = null
+        ?array $metadata = null,
+        ?array $previousValues = null,
+        ?array $newValues = null,
+        ?int $reversedActivityId = null
     ): LectureProductionActivity {
         return LectureProductionActivity::create([
             'lecture_production_id' => $production->id,
@@ -69,13 +93,167 @@ class LectureProductionService
             'action' => $action,
             'from_status' => $fromStatus,
             'to_status' => $toStatus,
+            'previous_values' => $previousValues,
+            'new_values' => $newValues,
             'assigned_from_user_id' => $assignedFromUserId,
             'assigned_to_user_id' => $assignedToUserId,
             'vimeo_url' => $vimeoUrl,
             'notes' => $notes,
             'metadata' => $metadata,
+            'reversed_activity_id' => $reversedActivityId,
             'created_at' => now(),
         ]);
+    }
+
+    /**
+     * Evaluate whether a given activity can safely be rolled back by the requesting user.
+     *
+     * @return array{can_undo: bool, reason: ?string, http_status: int}
+     */
+    public function evaluateUndoEligibility(
+        LectureProduction $production,
+        LectureProductionActivity $activity,
+        User $actor
+    ): array {
+        if ((int) $activity->lecture_production_id !== (int) $production->id) {
+            return ['can_undo' => false, 'reason' => 'الإجراء غير مرتبط بهذه المحاضرة.', 'http_status' => 404];
+        }
+
+        if ($activity->reversed_at !== null) {
+            return ['can_undo' => false, 'reason' => 'تم التراجع عن هذا الإجراء مسبقاً.', 'http_status' => 409];
+        }
+
+        if (in_array($activity->action, [LectureProductionActivity::ACTION_SUBMITTED, LectureProductionActivity::ACTION_ROLLBACK], true)) {
+            return ['can_undo' => false, 'reason' => 'لا يمكن التراجع عن هذا النوع من السجلات.', 'http_status' => 422];
+        }
+
+        if (! is_array($activity->previous_values) || empty($activity->previous_values)) {
+            return ['can_undo' => false, 'reason' => 'لا توجد حالة سابقة محفوظة لهذا الإجراء.', 'http_status' => 422];
+        }
+
+        // Rule 10: Prevent rollback if later un-reversed dependent actions exist on this lecture
+        $hasLaterDependent = LectureProductionActivity::where('lecture_production_id', $production->id)
+            ->where('id', '>', $activity->id)
+            ->whereNull('reversed_at')
+            ->where('action', '!=', LectureProductionActivity::ACTION_ROLLBACK)
+            ->exists();
+
+        if ($hasLaterDependent) {
+            return [
+                'can_undo' => false,
+                'reason' => 'لا يمكن التراجع عن هذا الإجراء لوجود إجراءات لاحقة تعتمد عليه. تراجع عن الإجراء الأحدث أولاً.',
+                'http_status' => 409,
+            ];
+        }
+
+        $isAdmin = $actor->isAdmin();
+
+        // Completed Lecture Protection: non-admin cannot reverse earlier non-completion actions on a completed lecture
+        if ($production->status === LectureProduction::STATUS_COMPLETED
+            && $activity->action !== LectureProductionActivity::ACTION_COMPLETED
+            && ! $isAdmin
+        ) {
+            return [
+                'can_undo' => false,
+                'reason' => 'هذه المحاضرة مكتملة بالكامل؛ التراجع عن إجراءات سابقة يتطلب صلاحية مدير النظام.',
+                'http_status' => 403,
+            ];
+        }
+
+        // Rule 8 & 9: Non-admin can only undo their own actions; Admin can undo any eligible action
+        if (! $isAdmin && (int) $activity->user_id !== (int) $actor->id) {
+            return [
+                'can_undo' => false,
+                'reason' => 'غير مصرح لك بالتراجع عن إجراء قام به موظف آخر.',
+                'http_status' => 403,
+            ];
+        }
+
+        return ['can_undo' => true, 'reason' => null, 'http_status' => 200];
+    }
+
+    /**
+     * Perform a safe, transactional rollback of an eligible production activity.
+     * Preserves the original audit record and appends a new rollback audit event.
+     * Never calls Vimeo deletion APIs.
+     *
+     * @return array{ok: bool, status: int, message: string, production?: LectureProduction, rollback_activity?: LectureProductionActivity}
+     */
+    public function undoActivity(
+        LectureProduction $production,
+        LectureProductionActivity $activity,
+        User $actor,
+        ?string $reason = null
+    ): array {
+        return DB::transaction(function () use ($production, $activity, $actor, $reason) {
+            $lockedProduction = LectureProduction::whereKey($production->id)->lockForUpdate()->firstOrFail();
+            $lockedActivity = LectureProductionActivity::whereKey($activity->id)->lockForUpdate()->firstOrFail();
+
+            $check = $this->evaluateUndoEligibility($lockedProduction, $lockedActivity, $actor);
+            if (! $check['can_undo']) {
+                return [
+                    'ok' => false,
+                    'status' => $check['http_status'],
+                    'message' => (string) $check['reason'],
+                ];
+            }
+
+            $beforeRollback = $this->captureStateSnapshot($lockedProduction);
+            $prev = $lockedActivity->previous_values;
+
+            $lockedProduction->status = (string) ($prev['status'] ?? LectureProduction::STATUS_PENDING);
+            $lockedProduction->assigned_to_user_id = $prev['assigned_to_user_id'] ?? null;
+            $lockedProduction->assigned_shift_id = $prev['assigned_shift_id'] ?? null;
+            $lockedProduction->production_started_at = $prev['production_started_at'] ?? null;
+            $lockedProduction->uploaded_by_user_id = $prev['uploaded_by_user_id'] ?? null;
+            $lockedProduction->vimeo_url = $prev['vimeo_url'] ?? null;
+            $lockedProduction->vimeo_video_id = $prev['vimeo_video_id'] ?? null;
+            $lockedProduction->uploaded_at = $prev['uploaded_at'] ?? null;
+            $lockedProduction->completed_by_user_id = $prev['completed_by_user_id'] ?? null;
+            $lockedProduction->completed_at = $prev['completed_at'] ?? null;
+            $lockedProduction->production_notes = $prev['production_notes'] ?? null;
+            $lockedProduction->save();
+
+            $trimmedReason = $reason !== null && trim($reason) !== ''
+                ? trim($reason)
+                : 'تراجع يدوي عن إجراء سابق.';
+
+            // Mark original audit log as reversed (NEVER physically delete!)
+            $lockedActivity->reversed_at = now();
+            $lockedActivity->reversed_by_user_id = $actor->id;
+            $lockedActivity->reversal_reason = $trimmedReason;
+            $lockedActivity->save();
+
+            $afterRollback = $this->captureStateSnapshot($lockedProduction);
+
+            $rollbackActivity = $this->logActivity(
+                production: $lockedProduction,
+                user: $actor,
+                shiftId: $actor->assigned_shift_id ?? $lockedProduction->assigned_shift_id,
+                action: LectureProductionActivity::ACTION_ROLLBACK,
+                fromStatus: $beforeRollback['status'],
+                toStatus: $afterRollback['status'],
+                assignedFromUserId: $beforeRollback['assigned_to_user_id'],
+                assignedToUserId: $afterRollback['assigned_to_user_id'],
+                vimeoUrl: $afterRollback['vimeo_url'],
+                notes: "تراجع عن: ".LectureProductionActivity::arabicActionLabel($lockedActivity->action)." – {$trimmedReason}",
+                previousValues: $beforeRollback,
+                newValues: $afterRollback,
+                reversedActivityId: $lockedActivity->id
+            );
+
+            $lockedProduction->load([
+                'lecture', 'sourceShift', 'assignedShift', 'submittedBy', 'assignedTo', 'uploadedBy', 'completedBy',
+            ]);
+
+            return [
+                'ok' => true,
+                'status' => 200,
+                'message' => 'تم التراجع عن الإجراء واستعادة الحالة السابقة بنجاح مع حفظ سجل التدقيق.',
+                'production' => $lockedProduction,
+                'rollback_activity' => $rollbackActivity,
+            ];
+        });
     }
 
     /**
@@ -155,11 +333,27 @@ class LectureProductionService
 
         $allRelevant = LectureProduction::with([
             'lecture',
-            'assignedTo:id,name',
-            'uploadedBy:id,name',
+            'assignedTo:id,name,assigned_shift_id',
+            'uploadedBy:id,name,assigned_shift_id',
             'submittedBy:id,name',
         ])
             ->orderBy('operational_date')
+            ->orderBy('id')
+            ->get();
+
+        // Fetch ONLY unreported, un-reversed Vimeo upload activity events (deduplicated by lecture_id + activity_id)
+        $unreportedUploadActivities = LectureProductionActivity::with([
+            'production.lecture',
+            'production.assignedTo:id,name,assigned_shift_id',
+            'production.uploadedBy:id,name,assigned_shift_id',
+            'user:id,name,assigned_shift_id',
+        ])
+            ->where(function ($q) {
+                $q->where('action', LectureProductionActivity::ACTION_UPLOADED_VIMEO)
+                    ->orWhere('to_status', LectureProduction::STATUS_UPLOADED_TO_VIMEO);
+            })
+            ->whereNull('reversed_at')
+            ->whereNull('reported_in_shift_report_id')
             ->orderBy('id')
             ->get();
 
@@ -171,70 +365,73 @@ class LectureProductionService
                 ->values()
                 ->all();
 
-            // 2. Remaining unfinished lectures from previous shifts / operational dates (or still unfinished)
+            // 2. Remaining unfinished lectures ONLY (strictly excludes uploaded_to_vimeo and completed!)
             $remainingUnfinished = $allRelevant
                 ->filter(fn (LectureProduction $p) => in_array($p->status, LectureProduction::UNFINISHED_STATUSES, true))
                 ->map(fn (LectureProduction $p) => $this->formatForReport($p))
                 ->values()
                 ->all();
 
-            // 3. Lectures uploaded to Vimeo or completed during this Night Shift operational date
-            $uploadedOrCompletedByNight = $allRelevant
-                ->filter(function (LectureProduction $p) use ($shift, $reportDate) {
-                    if (! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
+            // 3. Newly uploaded Vimeo events by Night Shift that have NOT already been reported
+            $nightUploadEvents = $unreportedUploadActivities
+                ->filter(function (LectureProductionActivity $act) use ($shift) {
+                    $p = $act->production;
+                    if (! $p || ! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
                         return false;
                     }
-                    $uploadedToday = $p->uploaded_at?->format('Y-m-d') === $reportDate
-                        || $p->completed_at?->format('Y-m-d') === $reportDate;
-                    $byNightShift = $p->assigned_shift_id === $shift->id
-                        || $p->uploadedBy?->assigned_shift_id === $shift->id;
+                    $byNightShift = (int) ($act->shift_id ?? 0) === (int) $shift->id
+                        || (int) ($act->user?->assigned_shift_id ?? 0) === (int) $shift->id
+                        || (int) ($p->uploadedBy?->assigned_shift_id ?? 0) === (int) $shift->id;
 
-                    return $uploadedToday && $byNightShift;
+                    return $byNightShift;
                 })
-                ->map(fn (LectureProduction $p) => $this->formatForReport($p))
-                ->values()
-                ->all();
+                ->values();
 
             return [
                 'shift_type' => 'night',
                 'submitted_to_production' => $submittedToday,
                 'remaining_from_previous' => $remainingUnfinished,
-                'completed_uploads' => $uploadedOrCompletedByNight,
+                'completed_uploads' => $nightUploadEvents->map(fn (LectureProductionActivity $a) => $this->formatActivityForReport($a))->all(),
+                'reportable_activity_ids' => $nightUploadEvents->pluck('id')->all(),
             ];
         }
 
         // Evening Shift Report
-        $workedOn = $allRelevant
-            ->filter(function (LectureProduction $p) use ($shift, $reportDate) {
-                $touchedToday = $p->production_started_at?->format('Y-m-d') === $reportDate
-                    || $p->uploaded_at?->format('Y-m-d') === $reportDate
-                    || $p->updated_at?->format('Y-m-d') === $reportDate;
-                $isEveningWork = $p->assigned_shift_id === $shift->id
-                    || $p->assignedTo?->assigned_shift_id === $shift->id;
-
-                return $p->assigned_to_user_id !== null && ($isEveningWork || $touchedToday)
-                    && $p->status !== LectureProduction::STATUS_PENDING;
-            })
-            ->map(fn (LectureProduction $p) => $this->formatForReport($p))
-            ->values()
-            ->all();
-
-        $uploadedToVimeo = $allRelevant
-            ->filter(function (LectureProduction $p) use ($shift, $reportDate) {
-                if (! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
+        $eveningUploadEvents = $unreportedUploadActivities
+            ->filter(function (LectureProductionActivity $act) use ($shift) {
+                $p = $act->production;
+                if (! $p || ! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
                     return false;
                 }
-                $uploadedToday = $p->uploaded_at?->format('Y-m-d') === $reportDate
-                    || $p->operational_date?->format('Y-m-d') === $reportDate;
-                $byEvening = $p->assigned_shift_id === $shift->id
-                    || $p->uploadedBy?->assigned_shift_id === $shift->id;
+                $byEvening = (int) ($act->shift_id ?? 0) === (int) $shift->id
+                    || (int) ($act->user?->assigned_shift_id ?? 0) === (int) $shift->id
+                    || (int) ($p->uploadedBy?->assigned_shift_id ?? 0) === (int) $shift->id;
 
-                return $uploadedToday && $byEvening;
+                return $byEvening;
+            })
+            ->values();
+
+        $unreportedUploadProdIds = $eveningUploadEvents->pluck('lecture_production_id')->flip()->all();
+
+        $workedOn = $allRelevant
+            ->filter(function (LectureProduction $p) use ($shift, $reportDate, $unreportedUploadProdIds) {
+                if ($p->assigned_to_user_id === null || $p->status === LectureProduction::STATUS_PENDING) {
+                    return false;
+                }
+                // Include unfinished in-progress/attention items worked on by Evening Shift OR items with newly unreported uploads
+                if (in_array($p->status, [LectureProduction::STATUS_IN_PROGRESS, LectureProduction::STATUS_NEEDS_ATTENTION], true)) {
+                    return (int) $p->assigned_shift_id === (int) $shift->id
+                        || (int) ($p->assignedTo?->assigned_shift_id ?? 0) === (int) $shift->id;
+                }
+
+                return isset($unreportedUploadProdIds[$p->id])
+                    && ($p->uploaded_at?->format('Y-m-d') === $reportDate || $p->operational_date?->format('Y-m-d') === $reportDate);
             })
             ->map(fn (LectureProduction $p) => $this->formatForReport($p))
             ->values()
             ->all();
 
+        // Remaining for next shift: strictly unfinished (excludes uploaded_to_vimeo and completed!)
         $remainingForNextShift = $allRelevant
             ->filter(fn (LectureProduction $p) => in_array($p->status, LectureProduction::UNFINISHED_STATUSES, true))
             ->map(fn (LectureProduction $p) => $this->formatForReport($p))
@@ -244,8 +441,28 @@ class LectureProductionService
         return [
             'shift_type' => 'evening',
             'worked_on' => $workedOn,
-            'uploaded_to_vimeo' => $uploadedToVimeo,
+            'uploaded_to_vimeo' => $eveningUploadEvents->map(fn (LectureProductionActivity $a) => $this->formatActivityForReport($a))->all(),
             'remaining_for_next_shift' => $remainingForNextShift,
+            'reportable_activity_ids' => $eveningUploadEvents->pluck('id')->all(),
+        ];
+    }
+
+    private function formatActivityForReport(LectureProductionActivity $act): array
+    {
+        $p = $act->production;
+
+        return [
+            'activity_id' => $act->id,
+            'production_id' => $p->id,
+            'lecture_id' => $p->lecture_id,
+            'course_title' => $p->lecture?->displayCourseTitle() ?? '—',
+            'lecture_number' => $p->lecture?->lecture_number ?? '',
+            'instructor_name' => $p->lecture?->instructor_name ?? '',
+            'status' => $p->status,
+            'status_label' => LectureProduction::arabicStatusLabel($p->status),
+            'employee_name' => $act->user?->name ?? $p->uploadedBy?->name ?? 'غير معيّن',
+            'vimeo_url' => $act->vimeo_url ?? $p->vimeo_url ?? '',
+            'operational_date' => $p->operational_date?->format('Y-m-d') ?? '',
         ];
     }
 

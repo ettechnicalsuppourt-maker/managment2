@@ -63,6 +63,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::post('/{production}/vimeo', [LectureProductionController::class, 'markUploadedToVimeo']);
         Route::patch('/{production}/status', [LectureProductionController::class, 'updateStatus']);
         Route::get('/{production}/activity', [LectureProductionController::class, 'activity']);
+        Route::post('/{production}/activity/{activity}/undo', [LectureProductionController::class, 'undoActivity']);
         Route::get('/handover', [LectureProductionController::class, 'handoverShow']);
         Route::post('/handover', [LectureProductionController::class, 'handoverStore']);
     });

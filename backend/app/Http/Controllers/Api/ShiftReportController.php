@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\DailyTaskCompletion;
 use App\Models\Lecture;
+use App\Models\LectureProductionActivity;
 use App\Models\Shift;
 use App\Models\ShiftActivity;
 use App\Models\ShiftReport;
@@ -216,6 +217,17 @@ class ShiftReportController extends Controller
             'status' => $isWhatsApp ? ShiftReport::STATUS_SHARED_WHATSAPP : ShiftReport::STATUS_SAVED,
             'shared_via_whatsapp_at' => $isWhatsApp ? now() : null,
         ]);
+
+        // Mark reported Vimeo upload activity IDs so they are never reported again in subsequent shift reports
+        $reportableActivityIds = $productionReportData['reportable_activity_ids'] ?? [];
+        if (count($reportableActivityIds) > 0) {
+            LectureProductionActivity::whereIn('id', $reportableActivityIds)
+                ->whereNull('reported_in_shift_report_id')
+                ->update([
+                    'reported_at' => now(),
+                    'reported_in_shift_report_id' => $report->id,
+                ]);
+        }
 
         $report->load(['shift', 'user']);
 

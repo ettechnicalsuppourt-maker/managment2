@@ -4,7 +4,6 @@ import {
   ArrowRightLeft,
   Check,
   CheckCircle2,
-  Clock,
   ExternalLink,
   Film,
   History,
@@ -18,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { ProductionActivityModal } from './ProductionActivityModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { cn, formatArabicDateTime } from '../lib/utils';
@@ -893,88 +893,20 @@ export function LectureProductionTracker({
         </div>
       )}
 
-      {/* Production Activity History Modal */}
-      {activityTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4"
-          onClick={() => setActivityTarget(null)}
-        >
-          <div
-            className="max-h-[85vh] w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div>
-                <h3 className="text-sm font-extrabold text-navy-900">
-                  سجل الإنتاج والتغييرات (Audit Log)
-                </h3>
-                <p className="text-xs text-slate-500" dir="ltr">
-                  {activityTarget.display_course_title} • {activityTarget.lecture_number}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActivityTarget(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="max-h-[65vh] overflow-y-auto p-5">
-              {loadingActivity ? (
-                <div className="flex items-center justify-center py-8 text-xs text-slate-500">
-                  <Loader2 className="ml-2 h-4 w-4 animate-spin" />
-                  <span>جاري تحميل السجل...</span>
-                </div>
-              ) : activities.length === 0 ? (
-                <p className="text-center text-xs text-slate-500">لا توجد سجلات نشاط بعد.</p>
-              ) : (
-                <ul className="space-y-3">
-                  {activities.map((act) => (
-                    <li
-                      key={act.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-extrabold text-navy-900">
-                          {act.user_name} {act.shift_name ? `(${act.shift_name})` : ''}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] text-slate-500">
-                          <Clock className="h-3 w-3" />
-                          {formatArabicDateTime(act.created_at)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-700">
-                        الإجراء: <strong>{act.action}</strong>
-                        {act.from_status || act.to_status ? (
-                          <span className="mr-2 text-[11px] text-slate-500">
-                            ({act.from_status || '—'} ← {act.to_status || '—'})
-                          </span>
-                        ) : null}
-                      </p>
-                      {act.vimeo_url && (
-                        <a
-                          href={act.vimeo_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 hover:underline"
-                          dir="ltr"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          {act.vimeo_url}
-                        </a>
-                      )}
-                      {act.notes && (
-                        <p className="mt-1 text-[11px] text-slate-600">{act.notes}</p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Production Activity History & Undo Modal */}
+      <ProductionActivityModal
+        target={activityTarget}
+        activities={activities}
+        loading={loadingActivity}
+        onClose={() => setActivityTarget(null)}
+        onUndoCompleted={async () => {
+          if (activityTarget) {
+            await handleOpenActivity(activityTarget);
+          }
+          await fetchQueue();
+          onQueueMutated?.();
+        }}
+      />
     </div>
   );
 }

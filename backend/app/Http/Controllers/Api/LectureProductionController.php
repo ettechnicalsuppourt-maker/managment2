@@ -221,6 +221,7 @@ class LectureProductionController extends Controller
                     continue;
                 }
 
+                $beforeSnapshot = $this->productionService->captureStateSnapshot($record);
                 $fromStatus = $record->status;
                 $fromUserId = $record->assigned_to_user_id;
 
@@ -231,6 +232,7 @@ class LectureProductionController extends Controller
                     $record->production_started_at = now();
                 }
                 $record->save();
+                $afterSnapshot = $this->productionService->captureStateSnapshot($record);
 
                 $action = $isNextShiftContinuation
                     ? 'continued_by_next_shift'
@@ -247,7 +249,9 @@ class LectureProductionController extends Controller
                     assignedToUserId: $user->id,
                     notes: $isNextShiftContinuation
                         ? "استكمال العمل من الشيفت التالي بواسطة {$user->name}"
-                        : "بدء الإنتاج وتخصيص المحاضرة إلى {$user->name}"
+                        : "بدء الإنتاج وتخصيص المحاضرة إلى {$user->name}",
+                    previousValues: $beforeSnapshot,
+                    newValues: $afterSnapshot
                 );
 
                 $record->load([
@@ -331,6 +335,7 @@ class LectureProductionController extends Controller
                 return;
             }
 
+            $beforeSnapshot = $this->productionService->captureStateSnapshot($locked);
             $fromStatus = $locked->status;
             $fromUserId = $locked->assigned_to_user_id;
 
@@ -355,6 +360,7 @@ class LectureProductionController extends Controller
                     : null;
             }
             $locked->save();
+            $afterSnapshot = $this->productionService->captureStateSnapshot($locked);
 
             $this->productionService->logActivity(
                 production: $locked,
@@ -366,7 +372,9 @@ class LectureProductionController extends Controller
                 assignedFromUserId: $fromUserId,
                 assignedToUserId: $locked->assigned_to_user_id,
                 vimeoUrl: $locked->vimeo_url,
-                notes: $locked->production_notes
+                notes: $locked->production_notes,
+                previousValues: $beforeSnapshot,
+                newValues: $afterSnapshot
             );
         });
 
@@ -427,6 +435,7 @@ class LectureProductionController extends Controller
                 return;
             }
 
+            $beforeSnapshot = $this->productionService->captureStateSnapshot($locked);
             $fromStatus = $locked->status;
             $newStatus = $validated['status'];
 
@@ -474,17 +483,26 @@ class LectureProductionController extends Controller
             }
 
             $locked->save();
+            $afterSnapshot = $this->productionService->captureStateSnapshot($locked);
+
+            $action = match ($newStatus) {
+                LectureProduction::STATUS_COMPLETED => LectureProductionActivity::ACTION_COMPLETED,
+                LectureProduction::STATUS_UPLOADED_TO_VIMEO => LectureProductionActivity::ACTION_UPLOADED_VIMEO,
+                default => LectureProductionActivity::ACTION_STATUS_CHANGED,
+            };
 
             $this->productionService->logActivity(
                 production: $locked,
                 user: $user,
                 shiftId: $shift?->id ?? $user->assigned_shift_id,
-                action: $newStatus === LectureProduction::STATUS_COMPLETED ? 'completed' : 'status_changed',
+                action: $action,
                 fromStatus: $fromStatus,
                 toStatus: $newStatus,
                 assignedToUserId: $locked->assigned_to_user_id,
                 vimeoUrl: $locked->vimeo_url,
-                notes: $locked->production_notes
+                notes: $locked->production_notes,
+                previousValues: $beforeSnapshot,
+                newValues: $afterSnapshot
             );
         });
 
@@ -512,27 +530,86 @@ class LectureProductionController extends Controller
             return $error;
         }
 
+        $actor = $request->user();
         $activities = $production->activities()
-            ->with(['user:id,name,username', 'shift:id,name,code', 'assignedFrom:id,name', 'assignedTo:id,name'])
-            ->get()
-            ->map(fn (LectureProductionActivity $a) => [
-                'id' => $a->id,
-                'action' => $a->action,
-                'from_status' => $a->from_status,
-                'to_status' => $a->to_status,
-                'user_name' => $a->user?->name ?? 'النظام',
-                'shift_name' => $a->shift?->name ?? '',
-                'assigned_from_name' => $a->assignedFrom?->name,
-                'assigned_to_name' => $a->assignedTo?->name,
-                'vimeo_url' => $a->vimeo_url,
-                'notes' => $a->notes,
-                'created_at' => $a->created_at?->toIso8601String(),
+            ->with([
+                'user:id,name,username',
+                'shift:id,name,code',
+                'assignedFrom:id,name',
+                'assignedTo:id,name',
+                'reversedBy:id,name',
             ])
+            ->get()
+            ->map(function (LectureProductionActivity $a) use ($production, $actor) {
+                $undoCheck = $this->productionService->evaluateUndoEligibility($production, $a, $actor);
+
+                return [
+                    'id' => $a->id,
+                    'action' => $a->action,
+                    'action_label' => LectureProductionActivity::arabicActionLabel($a->action),
+                    'from_status' => $a->from_status,
+                    'to_status' => $a->to_status,
+                    'previous_values' => $a->previous_values,
+                    'new_values' => $a->new_values,
+                    'user_id' => $a->user_id,
+                    'user_name' => $a->user?->name ?? 'النظام',
+                    'shift_name' => $a->shift?->name ?? '',
+                    'assigned_from_name' => $a->assignedFrom?->name,
+                    'assigned_to_name' => $a->assignedTo?->name,
+                    'vimeo_url' => $a->vimeo_url,
+                    'notes' => $a->notes,
+                    'is_reversed' => $a->reversed_at !== null,
+                    'reversed_at' => $a->reversed_at?->toIso8601String(),
+                    'reversed_by_name' => $a->reversedBy?->name,
+                    'reversal_reason' => $a->reversal_reason,
+                    'reversed_activity_id' => $a->reversed_activity_id,
+                    'is_reported' => $a->reported_in_shift_report_id !== null,
+                    'reported_in_shift_report_id' => $a->reported_in_shift_report_id,
+                    'can_undo' => $undoCheck['can_undo'],
+                    'undo_blocked_reason' => $undoCheck['reason'],
+                    'created_at' => $a->created_at?->toIso8601String(),
+                ];
+            })
             ->values();
 
         return response()->json([
             'production_id' => $production->id,
             'activities' => $activities,
+        ]);
+    }
+
+    /**
+     * Undo / Rollback an eligible production activity while preserving the complete audit log.
+     */
+    public function undoActivity(
+        Request $request,
+        LectureProduction $production,
+        LectureProductionActivity $activity
+    ): JsonResponse {
+        [, $error] = $this->resolveAuthorizedProductionShift($request);
+        if ($error !== null) {
+            return $error;
+        }
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $result = $this->productionService->undoActivity(
+            production: $production,
+            activity: $activity,
+            actor: $request->user(),
+            reason: $validated['reason'] ?? null
+        );
+
+        if (! $result['ok']) {
+            return response()->json(['message' => $result['message']], $result['status']);
+        }
+
+        return response()->json([
+            'message' => $result['message'],
+            'item' => $this->productionService->serializeProduction($result['production']),
+            'rollback_activity_id' => $result['rollback_activity']->id,
         ]);
     }
 

@@ -75,6 +75,7 @@ class AdminProductionController extends Controller
         DB::transaction(function () use ($production, $validated, $admin) {
             $locked = LectureProduction::whereKey($production->id)->lockForUpdate()->firstOrFail();
 
+            $beforeSnapshot = $this->productionService->captureStateSnapshot($locked);
             $fromUserId = $locked->assigned_to_user_id;
             $fromStatus = $locked->status;
 
@@ -104,6 +105,7 @@ class AdminProductionController extends Controller
             }
 
             $locked->save();
+            $afterSnapshot = $this->productionService->captureStateSnapshot($locked);
 
             $this->productionService->logActivity(
                 production: $locked,
@@ -115,7 +117,9 @@ class AdminProductionController extends Controller
                 assignedFromUserId: $fromUserId,
                 assignedToUserId: $locked->assigned_to_user_id,
                 vimeoUrl: $locked->vimeo_url,
-                notes: $locked->production_notes ?: 'إعادة تخصيص / تحديث من مدير النظام'
+                notes: $locked->production_notes ?: 'إعادة تخصيص / تحديث من مدير النظام',
+                previousValues: $beforeSnapshot,
+                newValues: $afterSnapshot
             );
         });
 

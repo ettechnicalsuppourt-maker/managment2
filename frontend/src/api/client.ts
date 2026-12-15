@@ -363,6 +363,16 @@ export const api = {
       `/production/${productionId}/activity`
     ),
 
+  undoProductionActivity: (productionId: number, activityId: number, reason?: string) =>
+    request<{
+      message: string;
+      item: LectureProductionItem;
+      rollback_activity_id: number;
+    }>(`/production/${productionId}/activity/${activityId}/undo`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || undefined }),
+    }),
+
   getShiftHandover: (params?: { operational_date?: string; shift_id?: number }) => {
     const qs = new URLSearchParams();
     if (params?.operational_date) qs.set('operational_date', params.operational_date);
