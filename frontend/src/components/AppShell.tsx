@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Clock,
   FileText,
+  Film,
   Layers,
   LogOut,
   Menu,
@@ -38,6 +39,7 @@ export function AppShell({ children }: AppShellProps) {
         { to: '/admin', label: 'التحليلات العامة', icon: BarChart3, end: true },
         { to: '/admin/users', label: 'المستخدمون', icon: Users, end: false },
         { to: '/admin/shifts', label: 'الشيفتات والمهام', icon: Layers, end: false },
+        { to: '/admin/production', label: 'إنتاج المحاضرات', icon: Film, end: false },
         { to: '/admin/reports', label: 'جميع التقارير', icon: FileText, end: false },
         { to: '/dashboard', label: 'معاينة قائمة المهام', icon: CheckSquare, end: false },
       ]

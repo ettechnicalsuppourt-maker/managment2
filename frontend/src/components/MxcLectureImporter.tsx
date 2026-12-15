@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Send,
   Sparkles,
   Trash2,
   Upload,
@@ -44,6 +45,7 @@ interface MxcLectureImporterProps {
   isAdmin: boolean;
   importedLectures: ImportedLecture[];
   onLecturesChanged: (lectures: ImportedLecture[]) => void;
+  onProductionChanged?: () => void;
 }
 
 export function MxcLectureImporter({
@@ -52,6 +54,7 @@ export function MxcLectureImporter({
   isAdmin,
   importedLectures,
   onLecturesChanged,
+  onProductionChanged,
 }: MxcLectureImporterProps) {
   const { toast } = useToast();
 
@@ -77,6 +80,7 @@ export function MxcLectureImporter({
   // Review table state
   const [reviewRows, setReviewRows] = useState<ReviewRow[]>([]);
   const [importing, setImporting] = useState(false);
+  const [submittingQueue, setSubmittingQueue] = useState(false);
   const [importSummary, setImportSummary] = useState<MxcImportSummary | null>(null);
   const [deletingLectureId, setDeletingLectureId] = useState<number | null>(null);
 
@@ -273,7 +277,7 @@ export function MxcLectureImporter({
     setReviewRows((prev) => [newRow, ...prev]);
   };
 
-  const handleImportSelected = async () => {
+  const handleImportSelected = async (submitToProduction = false) => {
     if (selectedRows.length === 0) {
       toast('يرجى تحديد محاضرة واحدة على الأقل للاستيراد.', 'error');
       return;
@@ -292,6 +296,7 @@ export function MxcLectureImporter({
         shift_id: isAdmin ? shiftId : undefined,
         total_detected_cards: extractionMeta?.totalDetectedCards ?? reviewRows.length,
         failed_extractions: extractionMeta?.failedExtractions ?? 0,
+        submit_to_production: submitToProduction,
         lectures: selectedRows.map((row) => ({
           course_name: row.course_name.trim(),
           course_identifier: row.course_identifier.trim(),
@@ -317,6 +322,9 @@ export function MxcLectureImporter({
       if (res.imported_lectures.length > 0) {
         onLecturesChanged([...importedLectures, ...res.imported_lectures]);
       }
+      if (submitToProduction && onProductionChanged) {
+        onProductionChanged();
+      }
 
       // Remove imported rows from staging review table
       const importedTempIds = new Set(selectedRows.map((r) => r.temp_id));
@@ -330,6 +338,40 @@ export function MxcLectureImporter({
       );
     } finally {
       setImporting(false);
+    }
+  };
+
+  const unsubmittedLectures = useMemo(
+    () => importedLectures.filter((l) => !l.production_id),
+    [importedLectures]
+  );
+
+  const handleSubmitExistingToProduction = async () => {
+    if (unsubmittedLectures.length === 0) return;
+    setSubmittingQueue(true);
+    try {
+      const res = await api.submitToProductionQueue({
+        lecture_ids: unsubmittedLectures.map((l) => l.id),
+        shift_id: isAdmin ? shiftId : undefined,
+      });
+      const submittedMap = new Map(res.items.map((item) => [item.lecture_id, item]));
+      onLecturesChanged(
+        importedLectures.map((l) => {
+          const prod = submittedMap.get(l.id);
+          return prod ? { ...l, production_id: prod.id, production_status: prod.status } : l;
+        })
+      );
+      if (onProductionChanged) {
+        onProductionChanged();
+      }
+      toast(res.message, 'success');
+    } catch (err) {
+      toast(
+        err instanceof ApiError ? err.message : 'تعذر إرسال المحاضرات إلى قائمة الإنتاج.',
+        'error'
+      );
+    } finally {
+      setSubmittingQueue(false);
     }
   };
 
@@ -531,7 +573,7 @@ export function MxcLectureImporter({
                       alt={shot.file.name}
                       className="h-full w-full object-cover"
                     />
-                    <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-slate-900/50 opacity-0 transition group-hover:opacity-100">
+                    <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-slate-900/50 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
                       <button
                         type="button"
                         onClick={() =>
@@ -667,8 +709,8 @@ export function MxcLectureImporter({
                 <button
                   type="button"
                   disabled={importing || selectedRows.length === 0}
-                  onClick={() => void handleImportSelected()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                  onClick={() => void handleImportSelected(false)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-xs transition hover:bg-emerald-50 disabled:opacity-50"
                 >
                   {importing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -676,6 +718,20 @@ export function MxcLectureImporter({
                     <CheckCircle2 className="h-3.5 w-3.5" />
                   )}
                   <span>استيراد المحدد ({selectedRows.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={importing || selectedRows.length === 0}
+                  onClick={() => void handleImportSelected(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {importing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  <span>تأكيد وإرسال لقائمة الإنتاج – Submit to Production Queue ({selectedRows.length})</span>
                 </button>
               </div>
             </div>
@@ -1019,13 +1075,34 @@ export function MxcLectureImporter({
         {/* Confirmed Imported Lectures for Operational Date */}
         {importedLectures.length > 0 && (
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-extrabold text-navy-900">
                 المحاضرات المؤكدة والمضافة لتقرير الشيفت الليلي ({importedLectures.length})
               </h3>
-              <span className="text-[11px] font-medium text-emerald-700">
-                تُدرج تلقائياً في تقرير WhatsApp
-              </span>
+              <div className="flex items-center gap-2">
+                {unsubmittedLectures.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled={submittingQueue}
+                    onClick={() => void handleSubmitExistingToProduction()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-navy-800 disabled:opacity-50"
+                  >
+                    {submittingQueue ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5 text-sky-300" />
+                    )}
+                    <span>
+                      إرسال إلى قائمة الإنتاج – Submit to Production Queue ({unsubmittedLectures.length})
+                    </span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>جميع المحاضرات مرسلة لقائمة الإنتاج المشتركة</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

@@ -22,6 +22,19 @@ export function ReportPreviewModal({ report, onClose }: ReportPreviewModalProps)
     }
   };
 
+  const handleOpenWhatsApp = async () => {
+    if (report.whatsapp_url.length > 4000) {
+      await copyTextToClipboard(report.report_content);
+      toast(
+        'التقرير طويل – تم نسخ النص الكامل إلى الحافظة، الصقه مباشرة في WhatsApp دون اقتطاع.',
+        'info'
+      );
+      window.open('https://wa.me/', '_blank', 'noopener,noreferrer');
+    } else {
+      window.open(report.whatsapp_url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-[2px]"
@@ -166,15 +179,14 @@ export function ReportPreviewModal({ report, onClose }: ReportPreviewModalProps)
               <Copy className="h-4 w-4" />
               <span>نسخ التقرير</span>
             </button>
-            <a
-              href={report.whatsapp_url}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => void handleOpenWhatsApp()}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
             >
               <MessageCircle className="h-4 w-4" />
               <span>فتح في WhatsApp</span>
-            </a>
+            </button>
           </div>
         </div>
       </div>

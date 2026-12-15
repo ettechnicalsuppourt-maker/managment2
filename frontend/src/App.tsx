@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ReportsHistoryPage } from './pages/ReportsHistoryPage';
 import { TeamLeaderDashboard } from './pages/TeamLeaderDashboard';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminProductionPage } from './pages/admin/AdminProductionPage';
 import { AdminReportsPage } from './pages/admin/AdminReportsPage';
 import { AdminShiftsTasksPage } from './pages/admin/AdminShiftsTasksPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
@@ -118,6 +119,14 @@ export default function App() {
               element={
                 <RequireAdmin>
                   <AdminReportsPage />
+                </RequireAdmin>
+              }
+            />
+            <Route
+              path="/admin/production"
+              element={
+                <RequireAdmin>
+                  <AdminProductionPage />
                 </RequireAdmin>
               }
             />

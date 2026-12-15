@@ -8,6 +8,7 @@ use App\Models\Lecture;
 use App\Models\Shift;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
+use App\Services\Production\LectureProductionService;
 use App\Services\ShiftReportGeneratorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,8 @@ class ShiftReportController extends Controller
 {
     public function __construct(
         private readonly OperationalDateService $operationalDateService,
-        private readonly ShiftReportGeneratorService $reportGenerator
+        private readonly ShiftReportGeneratorService $reportGenerator,
+        private readonly LectureProductionService $productionService
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -153,6 +155,8 @@ class ShiftReportController extends Controller
                 ->all();
         }
 
+        $productionReportData = $this->productionService->buildShiftReportProductionData($shift, $reportDate);
+
         $reportContent = $this->reportGenerator->formatReport(
             shift: $shift,
             user: $user,
@@ -161,7 +165,8 @@ class ShiftReportController extends Controller
             pendingTasks: $pendingTasks,
             includePending: $includePending,
             additionalNotes: $additionalNotes,
-            importedLectures: $importedLectures
+            importedLectures: $importedLectures,
+            productionReportData: $productionReportData
         );
 
         $isWhatsApp = $channel === 'whatsapp';

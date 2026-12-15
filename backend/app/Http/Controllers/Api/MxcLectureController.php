@@ -9,9 +9,11 @@ use App\Models\Shift;
 use App\Services\Mxc\MxcLecturePostProcessor;
 use App\Services\Mxc\MxcVisionExtractionService;
 use App\Services\OperationalDateService;
+use App\Services\Production\LectureProductionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -21,7 +23,8 @@ class MxcLectureController extends Controller
     public function __construct(
         private readonly OperationalDateService $operationalDateService,
         private readonly MxcVisionExtractionService $visionExtractor,
-        private readonly MxcLecturePostProcessor $postProcessor
+        private readonly MxcLecturePostProcessor $postProcessor,
+        private readonly LectureProductionService $productionService
     ) {}
 
     /**
@@ -39,7 +42,7 @@ class MxcLectureController extends Controller
             ? $dateParam
             : $this->operationalDateService->resolveForShift($shift);
 
-        $lectures = Lecture::with(['importedBy:id,name,username', 'screenshotUpload:id,original_filename,extraction_provider'])
+        $lectures = Lecture::with(['importedBy:id,name,username', 'screenshotUpload:id,original_filename,extraction_provider', 'production:id,lecture_id,status'])
             ->where('shift_id', $shift->id)
             ->whereDate('operational_date', $operationalDate)
             ->orderBy('id')
@@ -73,7 +76,14 @@ class MxcLectureController extends Controller
 
         $validated = $request->validate([
             'screenshots' => ['required', 'array', 'min:1', "max:{$maxFiles}"],
-            'screenshots.*' => ['required', 'file', 'mimes:png,jpg,jpeg,webp', "max:{$maxSizeKb}"],
+            'screenshots.*' => [
+                'required',
+                'file',
+                'image',
+                'mimes:png,jpg,jpeg,webp',
+                "max:{$maxSizeKb}",
+                'dimensions:min_width=50,min_height=50,max_width=8000,max_height=8000',
+            ],
             'operational_date' => ['nullable', 'date_format:Y-m-d'],
             'shift_id' => ['nullable', 'integer', 'exists:shifts,id'],
         ]);
@@ -101,7 +111,8 @@ class MxcLectureController extends Controller
         $detectedPageDates = [];
 
         foreach ($request->file('screenshots') as $file) {
-            $originalName = $file->getClientOriginalName();
+            $rawName = basename((string) $file->getClientOriginalName());
+            $originalName = trim((string) preg_replace('/[\x00-\x1F\x7F"\\\\\/]+/', '_', $rawName)) ?: 'screenshot.png';
             $mimeType = $file->getMimeType() ?: 'image/png';
             $extension = strtolower($file->getClientOriginalExtension() ?: 'png');
             $storedFilename = now()->format('His').'_'.Str::random(10).'.'.$extension;
@@ -137,6 +148,14 @@ class MxcLectureController extends Controller
                 $normalizedPageDate = $this->postProcessor->normalizeDate($extraction['page_date'] ?? null);
                 if ($normalizedPageDate !== null) {
                     $detectedPageDates[] = $normalizedPageDate;
+                    // Also check DB duplicates by detected lecture_date for cross-batch protection
+                    $dateFingerprints = Lecture::where('shift_id', $shift->id)
+                        ->whereDate('lecture_date', $normalizedPageDate)
+                        ->pluck('fingerprint')
+                        ->all();
+                    foreach ($dateFingerprints as $fp) {
+                        $existingDbFingerprints[$fp] = true;
+                    }
                 }
 
                 $processedCards = $this->postProcessor->processCards(
@@ -170,9 +189,15 @@ class MxcLectureController extends Controller
                 ];
             } catch (\Throwable $e) {
                 $failedExtractions++;
+                Log::error('MXC screenshot extraction failed', [
+                    'upload_id' => $upload->id,
+                    'user_id' => $user->id,
+                    'shift_id' => $shift->id,
+                    'error' => $e->getMessage(),
+                ]);
                 $upload->update([
                     'extraction_status' => MxcScreenshotUpload::STATUS_FAILED,
-                    'extraction_error' => Str::limit($e->getMessage(), 1000),
+                    'extraction_error' => Str::limit($e->getMessage(), 500),
                 ]);
 
                 $screenshotSummaries[] = [
@@ -183,7 +208,7 @@ class MxcLectureController extends Controller
                     'detected_page_date' => null,
                     'detected_cards_count' => 0,
                     'visual_layout' => null,
-                    'error' => $e->getMessage(),
+                    'error' => 'تعذر تحليل لقطة الشاشة تلقائياً. يمكنك إعادة المحاولة أو إدخال المحاضرات يدوياً.',
                 ];
             }
         }
@@ -224,6 +249,7 @@ class MxcLectureController extends Controller
             'shift_id' => ['nullable', 'integer', 'exists:shifts,id'],
             'total_detected_cards' => ['nullable', 'integer', 'min:0'],
             'failed_extractions' => ['nullable', 'integer', 'min:0'],
+            'submit_to_production' => ['sometimes', 'boolean'],
             'lectures' => ['required', 'array', 'min:1'],
             'lectures.*.course_name' => ['required', 'string', 'max:255'],
             'lectures.*.course_identifier' => ['nullable', 'string', 'max:64'],
@@ -255,6 +281,8 @@ class MxcLectureController extends Controller
             ->all();
 
         $importedLectures = [];
+        $submittedToProductionCount = 0;
+        $submitToProduction = (bool) ($validated['submit_to_production'] ?? false);
         $duplicateCount = 0;
         $manualReviewCount = 0;
         $now = now();
@@ -264,8 +292,10 @@ class MxcLectureController extends Controller
             $user,
             $shift,
             $operationalDate,
+            $submitToProduction,
             &$existingFingerprints,
             &$importedLectures,
+            &$submittedToProductionCount,
             &$duplicateCount,
             &$manualReviewCount,
             $now
@@ -293,6 +323,19 @@ class MxcLectureController extends Controller
                 $uncertainFields = $item['uncertain_fields'] ?? [];
                 if (! empty($uncertainFields) || ! empty($item['needs_review'])) {
                     $manualReviewCount++;
+                }
+
+                // Verify screenshot_upload_id ownership (prevent cross-user/cross-shift IDOR)
+                $verifiedUploadId = null;
+                if (! empty($item['screenshot_upload_id'])) {
+                    $uploadQuery = MxcScreenshotUpload::where('id', (int) $item['screenshot_upload_id'])
+                        ->where('shift_id', $shift->id);
+                    if (! $user->isAdmin()) {
+                        $uploadQuery->where('user_id', $user->id);
+                    }
+                    if ($uploadQuery->exists()) {
+                        $verifiedUploadId = (int) $item['screenshot_upload_id'];
+                    }
                 }
 
                 $lecture = Lecture::create([
@@ -323,7 +366,7 @@ class MxcLectureController extends Controller
                     'operational_date' => $operationalDate,
                     'imported_by_user_id' => $user->id,
                     'shift_id' => $shift->id,
-                    'screenshot_upload_id' => $item['screenshot_upload_id'] ?? null,
+                    'screenshot_upload_id' => $verifiedUploadId,
                     'source_image' => $item['source_image'] ?? null,
                     'imported_at' => $now,
                     'review_status' => $item['review_status'] ?? Lecture::REVIEW_CONFIRMED,
@@ -332,7 +375,14 @@ class MxcLectureController extends Controller
                     'fingerprint' => $fingerprint,
                 ]);
 
-                $lecture->load(['importedBy:id,name,username', 'screenshotUpload:id,original_filename,extraction_provider']);
+                if ($submitToProduction) {
+                    $prodResult = $this->productionService->submitLectureToQueue($lecture, $user, $shift);
+                    if ($prodResult['created']) {
+                        $submittedToProductionCount++;
+                    }
+                }
+
+                $lecture->load(['importedBy:id,name,username', 'screenshotUpload:id,original_filename,extraction_provider', 'production:id,lecture_id,status']);
                 $importedLectures[] = $this->serializeLecture($lecture);
             }
         });
@@ -342,11 +392,14 @@ class MxcLectureController extends Controller
 
         return response()->json([
             'message' => count($importedLectures) > 0
-                ? 'تم استيراد المحاضرات المؤكدة بنجاح وربطها بتقرير الشيفت الليلي.'
+                ? ($submitToProduction
+                    ? 'تم حفظ المحاضرات المؤكدة وإرسالها إلى قائمة الإنتاج المشتركة بنجاح.'
+                    : 'تم استيراد المحاضرات المؤكدة بنجاح وربطها بتقرير الشيفت الليلي.')
                 : 'لم يتم استيراد محاضرات جديدة (جميع السجلات المحددة مكررة مسبقاً).',
             'summary' => [
                 'total_detected_cards' => $totalDetected,
                 'successfully_imported' => count($importedLectures),
+                'submitted_to_production' => $submittedToProductionCount,
                 'duplicate_lectures' => $duplicateCount,
                 'requiring_manual_review' => $manualReviewCount,
                 'failed_extractions' => $failedExtractions,
@@ -454,6 +507,8 @@ class MxcLectureController extends Controller
             'review_status' => $lecture->review_status,
             'confidence_score' => $lecture->confidence_score !== null ? (float) $lecture->confidence_score : null,
             'uncertain_fields' => $lecture->uncertain_fields ?? [],
+            'production_id' => $lecture->production?->id,
+            'production_status' => $lecture->production?->status,
         ];
     }
 }

@@ -141,7 +141,22 @@ PROMPT;
 
     private function httpClient(int $timeout): \Illuminate\Http\Client\PendingRequest
     {
-        $client = Http::timeout($timeout)->acceptJson();
+        $client = Http::timeout($timeout)
+            ->acceptJson()
+            ->retry(
+                times: 2,
+                sleepMilliseconds: 1500,
+                when: function (\Exception $exception): bool {
+                    if ($exception instanceof \Illuminate\Http\Client\RequestException) {
+                        $status = $exception->response?->status();
+
+                        return in_array($status, [429, 500, 502, 503, 504], true);
+                    }
+
+                    return $exception instanceof \Illuminate\Http\Client\ConnectionException;
+                },
+                throw: false
+            );
 
         $caBundle = $this->resolveCaBundle();
         if ($caBundle !== null) {
@@ -178,9 +193,10 @@ PROMPT;
         $timeout = (int) config('mxc.gemini.timeout', 60);
 
         $imageData = base64_encode((string) file_get_contents($absoluteImagePath));
-        $url = "{$endpoint}/models/{$model}:generateContent?key={$apiKey}";
+        $url = "{$endpoint}/models/{$model}:generateContent";
 
         $response = $this->httpClient($timeout)
+            ->withHeaders(['x-goog-api-key' => $apiKey])
             ->post($url, [
                 'contents' => [
                     [

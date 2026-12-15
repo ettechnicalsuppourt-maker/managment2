@@ -26,7 +26,8 @@ class ShiftReportGeneratorService
         array $pendingTasks,
         bool $includePending = false,
         ?string $additionalNotes = null,
-        array $importedLectures = []
+        array $importedLectures = [],
+        array $productionReportData = []
     ): string {
         $formattedDate = Carbon::parse($reportDate)->format('d/m/Y');
 
@@ -90,6 +91,101 @@ class ShiftReportGeneratorService
             }
             $lines[] = '';
             $lines[] = 'إجمالي المحاضرات التي تمت إضافتها بنجاح: '.count($importedLectures);
+        }
+
+        // Cross-Shift Lecture Production Tracker sections
+        $prodType = $productionReportData['shift_type'] ?? null;
+
+        if ($prodType === 'night') {
+            $submitted = $productionReportData['submitted_to_production'] ?? [];
+            if (count($submitted) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات التي تم رفعها على قائمة الإنتاج من MXC Server:';
+                $lines[] = '';
+                foreach ($submitted as $item) {
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        trim((string) ($item['instructor_name'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
+
+            $completedUploads = $productionReportData['completed_uploads'] ?? [];
+            if (count($completedUploads) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات التي تم رفعها على Vimeo:';
+                $lines[] = '';
+                foreach ($completedUploads as $item) {
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        trim((string) ($item['vimeo_url'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
+
+            $remaining = $productionReportData['remaining_from_previous'] ?? [];
+            if (count($remaining) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات المتبقية من الشيفت السابق:';
+                $lines[] = '';
+                foreach ($remaining as $item) {
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        trim((string) ($item['status_label'] ?? $item['status'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
+        } elseif ($prodType === 'evening') {
+            $workedOn = $productionReportData['worked_on'] ?? [];
+            if (count($workedOn) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات التي تم العمل عليها:';
+                $lines[] = '';
+                foreach ($workedOn as $item) {
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        trim((string) ($item['employee_name'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
+
+            $uploadedVimeo = $productionReportData['uploaded_to_vimeo'] ?? [];
+            if (count($uploadedVimeo) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات التي تم رفعها على Vimeo:';
+                $lines[] = '';
+                foreach ($uploadedVimeo as $item) {
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        trim((string) ($item['vimeo_url'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
+
+            $remainingNext = $productionReportData['remaining_for_next_shift'] ?? [];
+            if (count($remainingNext) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات المتبقية للشيفت التالي:';
+                $lines[] = '';
+                foreach ($remainingNext as $item) {
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        trim((string) ($item['status_label'] ?? $item['status'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
         }
 
         $trimmedNotes = $additionalNotes !== null ? trim($additionalNotes) : '';

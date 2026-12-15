@@ -1,12 +1,14 @@
 <?php
 
 use App\Http\Controllers\Api\Admin\AnalyticsController;
+use App\Http\Controllers\Api\Admin\AdminProductionController;
 use App\Http\Controllers\Api\Admin\ReportController as AdminReportController;
 use App\Http\Controllers\Api\Admin\ShiftController as AdminShiftController;
 use App\Http\Controllers\Api\Admin\TaskController as AdminTaskController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\LectureProductionController;
 use App\Http\Controllers\Api\MxcLectureController;
 use App\Http\Controllers\Api\ShiftReportController;
 use App\Http\Controllers\Api\TaskCompletionController;
@@ -45,6 +47,18 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::get('/screenshots/{upload}', [MxcLectureController::class, 'showScreenshot']);
     });
 
+    // Shared Cross-Shift Lecture Production Tracker & Handover (Night, Evening, Admin)
+    Route::prefix('production')->group(function () {
+        Route::get('/queue', [LectureProductionController::class, 'index']);
+        Route::post('/submit', [LectureProductionController::class, 'submit']);
+        Route::post('/claim', [LectureProductionController::class, 'claim']);
+        Route::post('/{production}/vimeo', [LectureProductionController::class, 'markUploadedToVimeo']);
+        Route::patch('/{production}/status', [LectureProductionController::class, 'updateStatus']);
+        Route::get('/{production}/activity', [LectureProductionController::class, 'activity']);
+        Route::get('/handover', [LectureProductionController::class, 'handoverShow']);
+        Route::post('/handover', [LectureProductionController::class, 'handoverStore']);
+    });
+
     // Protected Admin Routes (Strictly Admin Only)
     Route::middleware(['admin'])->prefix('admin')->group(function () {
         Route::get('/analytics', [AnalyticsController::class, 'index']);
@@ -74,5 +88,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         // Reports Management & Export
         Route::get('/reports', [AdminReportController::class, 'index']);
         Route::get('/reports/export', [AdminReportController::class, 'export']);
+
+        // Production Management & Export
+        Route::get('/production', [AdminProductionController::class, 'index']);
+        Route::post('/production/{production}/reassign', [AdminProductionController::class, 'reassign']);
+        Route::get('/production/export', [AdminProductionController::class, 'export']);
     });
 });

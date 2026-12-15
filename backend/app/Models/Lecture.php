@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Lecture extends Model
 {
@@ -59,6 +60,11 @@ class Lecture extends Model
     public function screenshotUpload(): BelongsTo
     {
         return $this->belongsTo(MxcScreenshotUpload::class, 'screenshot_upload_id');
+    }
+
+    public function production(): HasOne
+    {
+        return $this->hasOne(LectureProduction::class, 'lecture_id');
     }
 
     /**

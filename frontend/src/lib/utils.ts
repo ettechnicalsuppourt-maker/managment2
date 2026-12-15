@@ -1,6 +1,11 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { ChecklistTask, ImportedLecture, ShiftSummary } from '../types';
+import type {
+  ChecklistTask,
+  ImportedLecture,
+  ProductionReportData,
+  ShiftSummary,
+} from '../types';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -68,6 +73,7 @@ export function buildLiveArabicReport(params: {
   includePending: boolean;
   additionalNotes: string;
   importedLectures?: ImportedLecture[];
+  productionReportData?: ProductionReportData;
 }): string {
   const {
     shift,
@@ -77,6 +83,7 @@ export function buildLiveArabicReport(params: {
     includePending,
     additionalNotes,
     importedLectures = [],
+    productionReportData,
   } = params;
   const formattedDate = formatIsoDateToDDMMYYYY(reportDate);
 
@@ -139,6 +146,75 @@ export function buildLiveArabicReport(params: {
     });
     lines.push('');
     lines.push(`إجمالي المحاضرات التي تمت إضافتها بنجاح: ${importedLectures.length}`);
+  }
+
+  // Cross-Shift Production Report sections
+  if (productionReportData?.shift_type === 'night') {
+    const submitted = productionReportData.submitted_to_production ?? [];
+    if (submitted.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات التي تم رفعها على قائمة الإنتاج من MXC Server:');
+      lines.push('');
+      submitted.forEach((item) => {
+        const parts = [item.course_title, item.lecture_number, item.instructor_name].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
+
+    const completedUploads = productionReportData.completed_uploads ?? [];
+    if (completedUploads.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات التي تم رفعها على Vimeo:');
+      lines.push('');
+      completedUploads.forEach((item) => {
+        const parts = [item.course_title, item.lecture_number, item.vimeo_url].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
+
+    const remaining = productionReportData.remaining_from_previous ?? [];
+    if (remaining.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات المتبقية من الشيفت السابق:');
+      lines.push('');
+      remaining.forEach((item) => {
+        const parts = [item.course_title, item.lecture_number, item.status_label || item.status].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
+  } else if (productionReportData?.shift_type === 'evening') {
+    const workedOn = productionReportData.worked_on ?? [];
+    if (workedOn.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات التي تم العمل عليها:');
+      lines.push('');
+      workedOn.forEach((item) => {
+        const parts = [item.course_title, item.lecture_number, item.employee_name].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
+
+    const uploadedVimeo = productionReportData.uploaded_to_vimeo ?? [];
+    if (uploadedVimeo.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات التي تم رفعها على Vimeo:');
+      lines.push('');
+      uploadedVimeo.forEach((item) => {
+        const parts = [item.course_title, item.lecture_number, item.vimeo_url].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
+
+    const remainingNext = productionReportData.remaining_for_next_shift ?? [];
+    if (remainingNext.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات المتبقية للشيفت التالي:');
+      lines.push('');
+      remainingNext.forEach((item) => {
+        const parts = [item.course_title, item.lecture_number, item.status_label || item.status].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
   }
 
   const trimmedNotes = additionalNotes.trim();

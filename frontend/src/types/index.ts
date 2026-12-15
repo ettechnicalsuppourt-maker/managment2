@@ -75,6 +75,142 @@ export interface ImportedLecture {
   review_status: 'confirmed' | 'manually_edited' | 'manually_added';
   confidence_score: number | null;
   uncertain_fields: string[];
+  production_id?: number | null;
+  production_status?: ProductionStatus | null;
+}
+
+export type ProductionStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'uploaded_to_vimeo'
+  | 'needs_attention'
+  | 'completed';
+
+export interface LectureProductionItem {
+  id: number;
+  lecture_id: number;
+  operational_date: string;
+  status: ProductionStatus;
+  status_label: string;
+  is_delayed: boolean;
+  course_name: string;
+  course_identifier: string;
+  display_course_title: string;
+  badge_number: number | null;
+  lecture_number: string;
+  instructor_name: string;
+  delivery_mode: string;
+  lecture_date: string;
+  start_time: string;
+  end_time: string;
+  session_status: string;
+  source_image: string;
+  screenshot_upload_id: number | null;
+  source_shift_id: number | null;
+  source_shift_name: string;
+  submitted_by_user_id: number;
+  submitted_by_name: string;
+  submitted_at: string;
+  assigned_to_user_id: number | null;
+  assigned_to_name: string | null;
+  assigned_shift_id: number | null;
+  assigned_shift_name: string | null;
+  production_started_at: string | null;
+  uploaded_by_user_id: number | null;
+  uploaded_by_name: string | null;
+  vimeo_url: string;
+  vimeo_video_id: string;
+  uploaded_at: string | null;
+  completed_by_user_id: number | null;
+  completed_by_name: string | null;
+  completed_at: string | null;
+  production_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductionCounts {
+  total: number;
+  pending: number;
+  in_progress: number;
+  uploaded_to_vimeo: number;
+  needs_attention: number;
+  completed: number;
+  unfinished: number;
+  delayed: number;
+}
+
+export interface ProductionActivityItem {
+  id: number;
+  action: string;
+  from_status: string | null;
+  to_status: string | null;
+  user_name: string;
+  shift_name: string;
+  assigned_from_name: string | null;
+  assigned_to_name: string | null;
+  vimeo_url: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface HandoverSummary {
+  total_received: number;
+  total_assigned: number;
+  total_completed: number;
+  total_uploaded_to_vimeo: number;
+  total_pending: number;
+  total_in_progress: number;
+  total_needs_attention: number;
+  total_unfinished: number;
+  unfinished_items: Array<{
+    production_id: number;
+    lecture_id: number;
+    course_title: string;
+    lecture_number: string;
+    instructor_name: string;
+    operational_date: string;
+    status: ProductionStatus;
+    status_label: string;
+    assigned_to_name: string;
+    assigned_shift_name: string;
+    production_notes: string;
+  }>;
+}
+
+export interface ShiftHandoverRecord {
+  id: number;
+  shift_id: number;
+  shift_name: string;
+  shift_code: string;
+  user_id: number;
+  user_name: string;
+  operational_date: string;
+  summary_snapshot: HandoverSummary;
+  notes: string;
+  handed_over_at: string;
+}
+
+export interface ProductionReportItem {
+  production_id: number;
+  course_title: string;
+  lecture_number: string;
+  instructor_name: string;
+  status: ProductionStatus;
+  status_label: string;
+  employee_name: string;
+  vimeo_url: string;
+  operational_date: string;
+}
+
+export interface ProductionReportData {
+  shift_type?: 'night' | 'evening';
+  submitted_to_production?: ProductionReportItem[];
+  remaining_from_previous?: ProductionReportItem[];
+  completed_uploads?: ProductionReportItem[];
+  worked_on?: ProductionReportItem[];
+  uploaded_to_vimeo?: ProductionReportItem[];
+  remaining_for_next_shift?: ProductionReportItem[];
 }
 
 export interface ExtractedLectureCard {
@@ -136,6 +272,7 @@ export interface MxcExtractResponse {
 export interface MxcImportSummary {
   total_detected_cards: number;
   successfully_imported: number;
+  submitted_to_production?: number;
   duplicate_lectures: number;
   requiring_manual_review: number;
   failed_extractions: number;
@@ -154,6 +291,7 @@ export interface DashboardResponse {
   summary: DashboardSummary;
   tasks: ChecklistTask[];
   imported_lectures?: ImportedLecture[];
+  production_report_data?: ProductionReportData;
   message?: string;
 }
 

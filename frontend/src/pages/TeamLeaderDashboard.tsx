@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { LectureProductionTracker } from '../components/LectureProductionTracker';
 import { MxcLectureImporter } from '../components/MxcLectureImporter';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -53,6 +54,7 @@ export function TeamLeaderDashboard() {
   const [reportSubmitting, setReportSubmitting] = useState<'copy' | 'whatsapp' | 'save' | null>(
     null
   );
+  const [productionRefreshKey, setProductionRefreshKey] = useState(0);
 
   // Load shifts list if Admin is previewing checklist
   useEffect(() => {
@@ -202,6 +204,7 @@ export function TeamLeaderDashboard() {
       includePending,
       additionalNotes,
       importedLectures: dashboard.imported_lectures ?? [],
+      productionReportData: dashboard.production_report_data,
     });
   }, [dashboard, user, includePending, additionalNotes]);
 
@@ -263,8 +266,17 @@ export function TeamLeaderDashboard() {
             }
           : prev
       );
-      toast('تم حفظ التقرير بنجاح وجاري فتح WhatsApp لاختيار المستلم أو الجروب.', 'success');
-      window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
+      if (res.whatsapp_url.length > 4000) {
+        await copyTextToClipboard(res.report.report_content);
+        toast(
+          'تم حفظ التقرير ونسخ النص الكامل للحافظة لأن التقرير طويل (يمكنك لصقه مباشرة في WhatsApp دون اقتطاع).',
+          'success'
+        );
+        window.open('https://wa.me/', '_blank', 'noopener,noreferrer');
+      } else {
+        toast('تم حفظ التقرير بنجاح وجاري فتح WhatsApp لاختيار المستلم أو الجروب.', 'success');
+        window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
+      }
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'تعذر حفظ التقرير قبل الإرسال.', 'error');
     } finally {
@@ -343,6 +355,7 @@ export function TeamLeaderDashboard() {
 
   const { shift, summary, tasks } = dashboard;
   const isNightShift = shift.is_overnight || shift.code === 'night';
+  const isEveningShift = shift.code === 'evening';
   const importedLectures = dashboard.imported_lectures ?? [];
 
   return (
@@ -500,6 +513,25 @@ export function TeamLeaderDashboard() {
                   }
                 : prev
             );
+          }}
+          onProductionChanged={() => {
+            setProductionRefreshKey((k) => k + 1);
+            void fetchDashboard({ date: dashboard.operational_date, shift_id: selectedShiftId });
+          }}
+        />
+      )}
+
+      {/* Cross-Shift Lecture Production Tracker & Handover (Evening & Night Shifts) */}
+      {(isNightShift || isEveningShift) && (
+        <LectureProductionTracker
+          shiftId={shift.id}
+          shiftCode={shift.code}
+          isNightShift={isNightShift}
+          operationalDate={dashboard.operational_date}
+          isAdmin={isAdmin}
+          refreshSignal={productionRefreshKey}
+          onQueueMutated={() => {
+            void fetchDashboard({ date: dashboard.operational_date, shift_id: selectedShiftId });
           }}
         />
       )}

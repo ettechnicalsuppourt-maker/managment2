@@ -22,6 +22,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image
 
+# Guard against decompression bombs on untrusted image uploads (~40 MP cap)
+Image.MAX_IMAGE_PIXELS = 40_000_000
+
 
 def classify_badge_color(r: int, g: int, b: int) -> Optional[str]:
     """Classify a saturated pixel into one of the MXC badge color families."""

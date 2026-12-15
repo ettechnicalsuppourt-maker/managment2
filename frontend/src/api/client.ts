@@ -3,9 +3,15 @@ import type {
   AdminTask,
   DashboardResponse,
   DashboardSummary,
+  HandoverSummary,
   ImportedLecture,
+  LectureProductionItem,
   MxcExtractResponse,
   MxcImportResponse,
+  ProductionActivityItem,
+  ProductionCounts,
+  ProductionStatus,
+  ShiftHandoverRecord,
   ShiftReport,
   ShiftSummary,
   User,
@@ -198,6 +204,7 @@ export const api = {
     shift_id?: number;
     total_detected_cards?: number;
     failed_extractions?: number;
+    submit_to_production?: boolean;
     lectures: Array<{
       course_name: string;
       course_identifier?: string;
@@ -226,6 +233,197 @@ export const api = {
     request<{ message: string }>(`/mxc/lectures/${id}`, {
       method: 'DELETE',
     }),
+
+  // Cross-Shift Lecture Production Tracker & Handover
+  getProductionQueue: (params?: {
+    status?: string;
+    operational_date?: string;
+    assigned_to_user_id?: number;
+    shift_id?: number;
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.operational_date) qs.set('operational_date', params.operational_date);
+    if (params?.assigned_to_user_id) qs.set('assigned_to_user_id', String(params.assigned_to_user_id));
+    if (params?.shift_id) qs.set('shift_id', String(params.shift_id));
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
+      shift: { id: number; name: string; code: string; is_overnight: boolean } | null;
+      counts: ProductionCounts;
+      items: LectureProductionItem[];
+      previous_handover: ShiftHandoverRecord | null;
+    }>(`/production/queue${suffix}`);
+  },
+
+  submitToProductionQueue: (payload: { lecture_ids: number[]; shift_id?: number }) =>
+    request<{
+      message: string;
+      submitted_count: number;
+      duplicate_count: number;
+      items: LectureProductionItem[];
+    }>('/production/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  claimProductionLectures: (payload: {
+    production_ids: number[];
+    shift_id?: number;
+    force_reassign?: boolean;
+  }) =>
+    request<{
+      message: string;
+      claimed: LectureProductionItem[];
+      conflicts: Array<{
+        production_id: number;
+        course_title: string;
+        reason: string;
+        assigned_to_name?: string | null;
+      }>;
+    }>('/production/claim', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  markProductionUploadedToVimeo: (
+    productionId: number,
+    payload: { vimeo_url: string; vimeo_video_id?: string; production_notes?: string; shift_id?: number }
+  ) =>
+    request<{ message: string; item: LectureProductionItem }>(`/production/${productionId}/vimeo`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProductionStatus: (
+    productionId: number,
+    payload: {
+      status: ProductionStatus;
+      vimeo_url?: string;
+      production_notes?: string;
+      shift_id?: number;
+    }
+  ) =>
+    request<{ message: string; item: LectureProductionItem }>(`/production/${productionId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getProductionActivity: (productionId: number) =>
+    request<{ production_id: number; activities: ProductionActivityItem[] }>(
+      `/production/${productionId}/activity`
+    ),
+
+  getShiftHandover: (params?: { operational_date?: string; shift_id?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.operational_date) qs.set('operational_date', params.operational_date);
+    if (params?.shift_id) qs.set('shift_id', String(params.shift_id));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
+      operational_date: string;
+      live_summary: HandoverSummary;
+      latest_handover: ShiftHandoverRecord | null;
+      recent_handovers: ShiftHandoverRecord[];
+    }>(`/production/handover${suffix}`);
+  },
+
+  saveShiftHandover: (payload: { operational_date?: string; shift_id?: number; notes?: string }) =>
+    request<{ message: string; handover: ShiftHandoverRecord }>('/production/handover', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Admin: Production Management
+  getAdminProduction: (params?: {
+    operational_date?: string;
+    shift_id?: string;
+    status?: string;
+    employee_id?: string;
+    course?: string;
+    instructor?: string;
+    delayed_only?: boolean;
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.operational_date) qs.set('operational_date', params.operational_date);
+    if (params?.shift_id) qs.set('shift_id', params.shift_id);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.employee_id) qs.set('employee_id', params.employee_id);
+    if (params?.course) qs.set('course', params.course);
+    if (params?.instructor) qs.set('instructor', params.instructor);
+    if (params?.delayed_only) qs.set('delayed_only', '1');
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
+      kpis: Omit<ProductionCounts, 'unfinished'>;
+      items: LectureProductionItem[];
+      employees: Array<{
+        id: number;
+        name: string;
+        username: string;
+        role: string;
+        shift_id: number | null;
+        shift_name: string;
+      }>;
+      shifts: Array<{ id: number; name: string; code: string }>;
+    }>(`/admin/production${suffix}`);
+  },
+
+  reassignAdminProduction: (
+    productionId: number,
+    payload: {
+      assigned_to_user_id?: number | null;
+      status?: ProductionStatus;
+      production_notes?: string;
+    }
+  ) =>
+    request<{ message: string; item: LectureProductionItem }>(
+      `/admin/production/${productionId}/reassign`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  exportAdminProductionCsv: async (params?: {
+    operational_date?: string;
+    shift_id?: string;
+    status?: string;
+    employee_id?: string;
+    course?: string;
+    instructor?: string;
+    delayed_only?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.operational_date) qs.set('operational_date', params.operational_date);
+    if (params?.shift_id) qs.set('shift_id', params.shift_id);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.employee_id) qs.set('employee_id', params.employee_id);
+    if (params?.course) qs.set('course', params.course);
+    if (params?.instructor) qs.set('instructor', params.instructor);
+    if (params?.delayed_only) qs.set('delayed_only', '1');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE}/admin/production/export${suffix}`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      throw new ApiError('تعذر تصدير تقرير الإنتاج.', res.status);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `engineering-tracks-production-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 
   // Admin: Analytics
   getAdminAnalytics: (date?: string) => {

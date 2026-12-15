@@ -8,13 +8,15 @@ use App\Models\Lecture;
 use App\Models\Shift;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
+use App\Services\Production\LectureProductionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
     public function __construct(
-        private readonly OperationalDateService $operationalDateService
+        private readonly OperationalDateService $operationalDateService,
+        private readonly LectureProductionService $productionService
     ) {}
 
     public function show(Request $request): JsonResponse
@@ -92,7 +94,7 @@ class DashboardController extends Controller
 
         $importedLectures = [];
         if ($shift->is_overnight || $shift->code === 'night') {
-            $importedLectures = Lecture::with(['importedBy:id,name,username'])
+            $importedLectures = Lecture::with(['importedBy:id,name,username', 'production:id,lecture_id,status'])
                 ->where('shift_id', $shift->id)
                 ->whereDate('operational_date', $operationalDate)
                 ->orderBy('id')
@@ -101,6 +103,8 @@ class DashboardController extends Controller
                 ->values()
                 ->all();
         }
+
+        $productionReportData = $this->productionService->buildShiftReportProductionData($shift, $operationalDate);
 
         return response()->json([
             'operational_date' => $operationalDate,
@@ -126,6 +130,7 @@ class DashboardController extends Controller
             ],
             'tasks' => $taskItems,
             'imported_lectures' => $importedLectures,
+            'production_report_data' => $productionReportData,
         ]);
     }
 }
