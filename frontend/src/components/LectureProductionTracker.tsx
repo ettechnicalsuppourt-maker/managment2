@@ -110,7 +110,11 @@ export function LectureProductionTracker({
 
   useEffect(() => {
     setShowAllDates(false);
-  }, [operationalDate]);
+    setStatusFilter('all');
+    setSearchQuery('');
+    setSelectedIds([]);
+    setHandoverNotes('');
+  }, [operationalDate, shiftId]);
 
   // Vimeo Upload Modal
   const [vimeoTarget, setVimeoTarget] = useState<LectureProductionItem | null>(null);

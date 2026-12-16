@@ -11,6 +11,7 @@ use App\Models\ShiftHandover;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
 use App\Services\ShiftLockService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -159,7 +160,17 @@ class LectureProductionController extends Controller
                 ->all();
         }
 
-        $previousHandover = ShiftHandover::with(['shift:id,name,code', 'user:id,name'])
+        $previousHandoverQuery = ShiftHandover::with(['shift:id,name,code', 'user:id,name']);
+        if ($filterDate !== null) {
+            $earliestHandoverDate = ($shift && $shift->code === 'evening')
+                ? $filterDate
+                : Carbon::parse($filterDate)->subDay()->toDateString();
+            $previousHandoverQuery
+                ->whereDate('operational_date', '>=', $earliestHandoverDate)
+                ->whereDate('operational_date', '<=', $filterDate);
+        }
+        $previousHandover = $previousHandoverQuery
+            ->orderByDesc('operational_date')
             ->orderByDesc('handed_over_at')
             ->orderByDesc('id')
             ->first();
@@ -755,12 +766,22 @@ class LectureProductionController extends Controller
 
         $liveSummary = $this->productionService->buildHandoverSummary($operationalDate);
 
+        $earliestHandoverDate = ($shift && $shift->code === 'evening')
+            ? $operationalDate
+            : Carbon::parse($operationalDate)->subDay()->toDateString();
+
         $latestHandover = ShiftHandover::with(['shift:id,name,code', 'user:id,name'])
+            ->whereDate('operational_date', '>=', $earliestHandoverDate)
+            ->whereDate('operational_date', '<=', $operationalDate)
+            ->orderByDesc('operational_date')
             ->orderByDesc('handed_over_at')
             ->orderByDesc('id')
             ->first();
 
         $recentHandovers = ShiftHandover::with(['shift:id,name,code', 'user:id,name'])
+            ->whereDate('operational_date', '>=', $earliestHandoverDate)
+            ->whereDate('operational_date', '<=', $operationalDate)
+            ->orderByDesc('operational_date')
             ->orderByDesc('handed_over_at')
             ->orderByDesc('id')
             ->limit(10)

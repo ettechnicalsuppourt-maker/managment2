@@ -260,4 +260,64 @@ class ShiftLockAndAutoHandoverTest extends TestCase
             ])
             ->assertOk();
     }
+
+    public function test_shift_resets_completely_on_every_new_operational_date(): void
+    {
+        $eveningLead = User::where('username', 'evening_lead')->firstOrFail();
+        $eveningShift = Shift::where('code', 'evening')->firstOrFail();
+        $firstTask = $eveningShift->activeTasks()->firstOrFail();
+
+        // Day 1 (2026-12-17): complete task, add activity, save & lock shift
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson("/api/tasks/{$firstTask->id}/toggle", [
+                'is_completed' => true,
+                'completion_date' => '2026-12-17',
+            ])
+            ->assertOk();
+
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson('/api/shift-activities', [
+                'activity_date' => '2026-12-17',
+                'description' => 'إنجاز يوم 17',
+                'status' => 'completed',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson('/api/reports', [
+                'report_date' => '2026-12-17',
+                'additional_notes' => 'ملاحظة يوم 17',
+                'channel' => 'saved',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('shift_lock.is_locked', true);
+
+        // Day 2 (2026-12-18): shift resets cleanly — 0 completed tasks, 0 activities, unlocked, no stale handover
+        $day2 = $this->actingAs($eveningLead, 'sanctum')
+            ->getJson('/api/dashboard?date=2026-12-18')
+            ->assertOk()
+            ->assertJsonPath('operational_date', '2026-12-18')
+            ->assertJsonPath('shift_lock.is_locked', false)
+            ->assertJsonPath('summary.completed_tasks', 0)
+            ->assertJsonPath('summary.reports_generated_today', 0)
+            ->assertJsonCount(0, 'shift_activities')
+            ->assertJsonPath('incoming_handover', null);
+
+        $this->assertFalse($day2->json('tasks.0.is_completed'));
+
+        // Evening Lead can work normally on Day 2 while Day 1 stays locked
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson("/api/tasks/{$firstTask->id}/toggle", [
+                'is_completed' => true,
+                'completion_date' => '2026-12-18',
+            ])
+            ->assertOk();
+
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson("/api/tasks/{$firstTask->id}/toggle", [
+                'is_completed' => false,
+                'completion_date' => '2026-12-17',
+            ])
+            ->assertStatus(423);
+    }
 }

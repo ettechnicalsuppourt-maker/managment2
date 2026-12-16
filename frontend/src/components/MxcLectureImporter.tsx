@@ -96,7 +96,14 @@ export function MxcLectureImporter({
 
   useEffect(() => {
     setFallbackDate(operationalDate);
-  }, [operationalDate]);
+    setReviewRows([]);
+    setImportSummary(null);
+    setExtractionMeta(null);
+    setScreenshots((prev) => {
+      prev.forEach((s) => URL.revokeObjectURL(s.previewUrl));
+      return [];
+    });
+  }, [operationalDate, shiftId]);
 
   const fetchClosureStatus = useCallback(async () => {
     setLoadingClosure(true);

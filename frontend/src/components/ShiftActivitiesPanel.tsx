@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, Plus, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { useToast } from '../context/ToastContext';
@@ -56,6 +56,16 @@ export function ShiftActivitiesPanel({
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setDescription('');
+    setCategory('auto');
+    setRelatedCourse('');
+    setRelatedLecture('');
+    setZoomRoom('');
+    setStatus('completed');
+    setNotes('');
+  }, [operationalDate, shiftId]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();

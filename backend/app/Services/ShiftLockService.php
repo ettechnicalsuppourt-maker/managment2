@@ -6,6 +6,7 @@ use App\Models\Shift;
 use App\Models\ShiftHandover;
 use App\Models\ShiftReport;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 
 class ShiftLockService
@@ -159,16 +160,24 @@ class ShiftLockService
     }
 
     /**
-     * Fetch the latest incoming handover sent to this shift from a preceding shift.
+     * Fetch the latest incoming handover sent to this shift from the immediately preceding shift
+     * within the active operational day window (so a fresh new date never inherits stale old handovers).
      */
     public function getIncomingHandoverForShift(Shift $shift, string $operationalDate): ?ShiftHandover
     {
         $prevShift = $this->resolvePreviousShift($shift);
+        $prevDate = Carbon::parse($operationalDate)->subDay()->toDateString();
 
-        // 1. Prefer the immediately preceding shift's latest handover on or before the selected date
+        // Evening Shift receives Morning Shift's handover from the SAME operational date.
+        // Night Shift receives Evening Shift's handover from today or yesterday (across midnight).
+        // Morning Shift receives Night Shift's handover from today or yesterday (overnight shift).
+        $earliestDate = $shift->code === 'evening' ? $operationalDate : $prevDate;
+
+        // 1. Prefer the immediately preceding shift's latest handover within the active window
         if ($prevShift) {
             $direct = ShiftHandover::with(['shift:id,name,code', 'user:id,name'])
                 ->where('shift_id', $prevShift->id)
+                ->whereDate('operational_date', '>=', $earliestDate)
                 ->whereDate('operational_date', '<=', $operationalDate)
                 ->orderByDesc('operational_date')
                 ->orderByDesc('handed_over_at')
@@ -180,9 +189,10 @@ class ShiftLockService
             }
         }
 
-        // 2. Fallback: latest handover from any other shift on or before the selected date
+        // 2. Fallback: latest handover from any other shift within the same active window
         return ShiftHandover::with(['shift:id,name,code', 'user:id,name'])
             ->where('shift_id', '!=', $shift->id)
+            ->whereDate('operational_date', '>=', $earliestDate)
             ->whereDate('operational_date', '<=', $operationalDate)
             ->orderByDesc('operational_date')
             ->orderByDesc('handed_over_at')

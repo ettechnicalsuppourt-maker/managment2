@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -38,6 +38,19 @@ import {
 } from '../lib/utils';
 import type { ChecklistTask, DashboardResponse, ShiftSummary } from '../types';
 
+function getCurrentCairoDate(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Cairo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 export function TeamLeaderDashboard() {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -68,6 +81,16 @@ export function TeamLeaderDashboard() {
   );
   const [unlockingShift, setUnlockingShift] = useState(false);
   const [productionRefreshKey, setProductionRefreshKey] = useState(0);
+  const isManualDateRef = useRef(false);
+
+  const resetShiftLocalState = useCallback(() => {
+    setIncludePending(false);
+    setAdditionalNotes('');
+    setInvolvedEmployeesText('');
+    setIsEditingReport(false);
+    setEditedReportText(null);
+    setExpandedNoteTaskId(null);
+  }, []);
 
   // Load shifts list if Admin is previewing checklist
   useEffect(() => {
@@ -107,11 +130,48 @@ export function TeamLeaderDashboard() {
   );
 
   useEffect(() => {
+    resetShiftLocalState();
     void fetchDashboard({ shift_id: selectedShiftId });
-  }, [fetchDashboard, selectedShiftId]);
+  }, [fetchDashboard, resetShiftLocalState, selectedShiftId]);
+
+  // Automatically reset & reload the shift when Cairo date rolls over into a new operational day
+  useEffect(() => {
+    const activeDate = dashboard?.operational_date;
+    if (!activeDate) return;
+
+    const checkForNewDay = () => {
+      if (isManualDateRef.current) return;
+      const cairoToday = getCurrentCairoDate();
+      if (cairoToday > activeDate) {
+        resetShiftLocalState();
+        setProductionRefreshKey((k) => k + 1);
+        void fetchDashboard({ shift_id: selectedShiftId });
+        toast('بدأ يوم تشغيلي جديد — تم تصفير الشيفت تلقائياً لتاريخ اليوم.', 'info');
+      }
+    };
+
+    const timer = window.setInterval(checkForNewDay, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkForNewDay();
+      }
+    };
+    window.addEventListener('focus', checkForNewDay);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', checkForNewDay);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [dashboard?.operational_date, fetchDashboard, resetShiftLocalState, selectedShiftId, toast]);
 
   const handleDateChange = (newDate: string) => {
+    if (!newDate) return;
+    isManualDateRef.current = newDate !== getCurrentCairoDate();
     setSelectedDate(newDate);
+    resetShiftLocalState();
+    setProductionRefreshKey((k) => k + 1);
     void fetchDashboard({ date: newDate, shift_id: selectedShiftId });
   };
 
