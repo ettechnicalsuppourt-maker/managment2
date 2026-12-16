@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -48,6 +48,41 @@ const ZOOM_STATUS_BADGE: Record<ZoomAssignmentStatus, { label: string; className
   },
 };
 
+interface ZoomGroupedRow {
+  key: string;
+  primary: ZoomLectureRow;
+  rows: ZoomLectureRow[];
+  isMerged: boolean;
+  displayTitle: string;
+}
+
+function normalizeArabicText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ');
+}
+
+function normalizeTimeKey(time: string): string {
+  const clean = time
+    .trim()
+    .toUpperCase()
+    .replace(/صباحاً|صباحا|ص/g, 'AM')
+    .replace(/مساءً|مساءا|مساء|م/g, 'PM');
+  const m = clean.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/);
+  if (!m) return '';
+  let hour = Number(m[1]);
+  const minute = Number(m[2]);
+  const ampm = m[3] ?? '';
+  if (ampm === 'PM' && hour < 12) hour += 12;
+  else if (ampm === 'AM' && hour === 12) hour = 0;
+  else if (!ampm && hour >= 1 && hour <= 11) hour += 12;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 export function ZoomLinksManager({
   operationalDate,
   refreshSignal = 0,
@@ -58,8 +93,8 @@ export function ZoomLinksManager({
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<ZoomDashboardResponse | null>(null);
 
-  // Assign / Edit Modal state
-  const [assignTarget, setAssignTarget] = useState<ZoomLectureRow | null>(null);
+  // Assign / Edit Modal state (operates on a single or merged group of lectures)
+  const [assignGroup, setAssignGroup] = useState<ZoomGroupedRow | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<number>(0);
   const [meetingUrl, setMeetingUrl] = useState('');
   const [assignStatus, setAssignStatus] = useState<'created' | 'needs_update'>('created');
@@ -76,7 +111,7 @@ export function ZoomLinksManager({
   const [activities, setActivities] = useState<ZoomActivityItem[]>([]);
   const [loadingActivity, setLoadingActivity] = useState(false);
   const [undoingId, setUndoingId] = useState<number | null>(null);
-  const [busyAssignmentId, setBusyAssignmentId] = useState<number | null>(null);
+  const [busyGroupKey, setBusyGroupKey] = useState<string | null>(null);
 
   const fetchZoomDashboard = useCallback(async () => {
     setLoading(true);
@@ -97,9 +132,50 @@ export function ZoomLinksManager({
     void fetchZoomDashboard();
   }, [fetchZoomDashboard, refreshSignal]);
 
-  const openAssignModal = (row: ZoomLectureRow) => {
-    setAssignTarget(row);
-    const firstAvailable = data?.rooms.find((r) => !r.is_occupied)?.room_number ?? 0;
+  // Group courses with the exact same instructor + date + time into ONE single row
+  const groupedLectures = useMemo<ZoomGroupedRow[]>(() => {
+    if (!data?.lectures) return [];
+    const map = new Map<string, ZoomLectureRow[]>();
+
+    for (const row of data.lectures) {
+      const normInst = normalizeArabicText(row.instructor_name || '');
+      const sKey = normalizeTimeKey(row.start_time || '');
+      const eKey = normalizeTimeKey(row.end_time || '');
+      const key =
+        normInst && sKey && eKey
+          ? `joint|${row.lecture_date}|${normInst}|${sKey}|${eKey}`
+          : `single|${row.lecture_id}`;
+
+      const list = map.get(key);
+      if (list) {
+        list.push(row);
+      } else {
+        map.set(key, [row]);
+      }
+    }
+
+    return Array.from(map.entries()).map(([key, rows]) => {
+      // Prefer a row that already has an assignment as the primary representative
+      const primary =
+        rows.find((r) => r.status === 'created' || r.status === 'needs_update') ??
+        rows.find((r) => r.assignment_id !== null) ??
+        rows[0];
+      const displayTitle = rows.map((r) => r.display_course_title).join(' + ');
+
+      return {
+        key,
+        primary,
+        rows,
+        isMerged: rows.length > 1,
+        displayTitle,
+      };
+    });
+  }, [data?.lectures]);
+
+  const openAssignModal = (group: ZoomGroupedRow) => {
+    const row = group.primary;
+    setAssignGroup(group);
+    const firstAvailable = data?.rooms.find((r) => r.assignments_count < 2)?.room_number ?? 0;
     setSelectedRoom(row.zoom_room_number !== null ? row.zoom_room_number : firstAvailable);
     setMeetingUrl(row.meeting_url || '');
     setInstructorContact(row.instructor_contact || '');
@@ -109,21 +185,30 @@ export function ZoomLinksManager({
   };
 
   const handleSaveAssign = async () => {
-    if (!assignTarget) return;
+    if (!assignGroup) return;
 
     setSavingAssign(true);
     setConflictInfo(null);
     try {
-      const res = await api.assignZoomLink(assignTarget.lecture_id, {
-        zoom_room_number: selectedRoom,
-        meeting_url: meetingUrl.trim() || undefined,
-        status: assignStatus,
-        instructor_name: assignTarget.instructor_name || undefined,
-        instructor_contact: instructorContact.trim() || undefined,
-        notes: assignNotes.trim() || undefined,
-      });
-      toast(res.message, 'success');
-      setAssignTarget(null);
+      let lastMessage = 'تم حفظ تعيين Zoom بنجاح.';
+      for (const row of assignGroup.rows) {
+        const res = await api.assignZoomLink(row.lecture_id, {
+          zoom_room_number: selectedRoom,
+          meeting_url: meetingUrl.trim() || undefined,
+          status: assignStatus,
+          instructor_name: row.instructor_name || undefined,
+          instructor_contact: instructorContact.trim() || undefined,
+          notes: assignNotes.trim() || undefined,
+        });
+        lastMessage = res.message;
+      }
+      toast(
+        assignGroup.isMerged
+          ? `تم تعيين Zoom ${selectedRoom} لجميع الكورسات المدمجة (${assignGroup.rows.length}) في خانة واحدة بنجاح.`
+          : lastMessage,
+        'success'
+      );
+      setAssignGroup(null);
       await fetchZoomDashboard();
       onZoomChanged?.();
     } catch (err) {
@@ -142,15 +227,20 @@ export function ZoomLinksManager({
     }
   };
 
-  const handleMarkSentToInstructor = async (row: ZoomLectureRow) => {
-    if (!row.assignment_id) return;
-    setBusyAssignmentId(row.assignment_id);
+  const handleMarkSentToInstructor = async (group: ZoomGroupedRow) => {
+    const targets = group.rows.filter(
+      (r) => r.assignment_id && r.notification_state === 'created_not_sent'
+    );
+    if (targets.length === 0) return;
+    setBusyGroupKey(group.key);
     try {
-      const res = await api.markZoomSentToInstructor(row.assignment_id, {
-        instructor_name: row.instructor_name || undefined,
-        instructor_contact: row.instructor_contact || undefined,
-      });
-      toast(res.message, 'success');
+      for (const row of targets) {
+        await api.markZoomSentToInstructor(row.assignment_id!, {
+          instructor_name: row.instructor_name || undefined,
+          instructor_contact: row.instructor_contact || undefined,
+        });
+      }
+      toast('تم تأكيد إرسال رابط Zoom للمحاضر بنجاح.', 'success');
       await fetchZoomDashboard();
       onZoomChanged?.();
     } catch (err) {
@@ -159,37 +249,43 @@ export function ZoomLinksManager({
         'error'
       );
     } finally {
-      setBusyAssignmentId(null);
+      setBusyGroupKey(null);
     }
   };
 
-  const handleCancel = async (row: ZoomLectureRow) => {
-    if (!row.assignment_id) return;
-    setBusyAssignmentId(row.assignment_id);
+  const handleCancel = async (group: ZoomGroupedRow) => {
+    const targets = group.rows.filter((r) => r.assignment_id && r.status !== 'cancelled');
+    if (targets.length === 0) return;
+    setBusyGroupKey(group.key);
     try {
-      const res = await api.cancelZoomAssignment(row.assignment_id);
-      toast(res.message, 'success');
+      for (const row of targets) {
+        await api.cancelZoomAssignment(row.assignment_id!);
+      }
+      toast('تم إلغاء تعيين Zoom بنجاح.', 'success');
       await fetchZoomDashboard();
       onZoomChanged?.();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'تعذر إلغاء تعيين Zoom.', 'error');
     } finally {
-      setBusyAssignmentId(null);
+      setBusyGroupKey(null);
     }
   };
 
-  const handleRestore = async (row: ZoomLectureRow) => {
-    if (!row.assignment_id) return;
-    setBusyAssignmentId(row.assignment_id);
+  const handleRestore = async (group: ZoomGroupedRow) => {
+    const targets = group.rows.filter((r) => r.assignment_id && r.status === 'cancelled');
+    if (targets.length === 0) return;
+    setBusyGroupKey(group.key);
     try {
-      const res = await api.restoreZoomAssignment(row.assignment_id);
-      toast(res.message, 'success');
+      for (const row of targets) {
+        await api.restoreZoomAssignment(row.assignment_id!);
+      }
+      toast('تمت استعادة تعيين Zoom بنجاح.', 'success');
       await fetchZoomDashboard();
       onZoomChanged?.();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'تعذر استعادة تعيين Zoom.', 'error');
     } finally {
-      setBusyAssignmentId(null);
+      setBusyGroupKey(null);
     }
   };
 
@@ -373,23 +469,55 @@ export function ZoomLinksManager({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.lectures.map((row) => {
+                {groupedLectures.map((group) => {
+                  const row = group.primary;
                   const badge = ZOOM_STATUS_BADGE[row.status] ?? ZOOM_STATUS_BADGE.pending;
-                  const isBusy = busyAssignmentId === row.assignment_id;
+                  const isBusy = busyGroupKey === group.key;
+                  const hasAnyUnsent = group.rows.some(
+                    (r) => r.assignment_id && r.notification_state === 'created_not_sent'
+                  );
+                  const allSent =
+                    group.rows.some((r) => r.assignment_id) &&
+                    group.rows
+                      .filter((r) => r.assignment_id)
+                      .every((r) => r.notification_state === 'sent_to_instructor');
+                  const hasActiveAssignment = group.rows.some(
+                    (r) => r.assignment_id && r.status !== 'cancelled'
+                  );
+                  const hasCancelledAssignment = group.rows.some(
+                    (r) => r.assignment_id && r.status === 'cancelled'
+                  );
 
                   return (
-                    <tr key={row.lecture_id} className="hover:bg-slate-50/80">
+                    <tr
+                      key={group.key}
+                      className={cn(
+                        'hover:bg-slate-50/80',
+                        group.isMerged && 'bg-indigo-50/25'
+                      )}
+                    >
                       <td className="px-3 py-3">
-                        <div className="font-extrabold text-navy-900" dir="ltr">
-                          {row.course_name}
-                          {row.course_identifier && (
-                            <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                              {row.course_identifier}
+                        <div className="space-y-1">
+                          {group.rows.map((item) => (
+                            <div key={item.lecture_id}>
+                              <div className="font-extrabold text-navy-900" dir="ltr">
+                                {item.course_name}
+                                {item.course_identifier && (
+                                  <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                    {item.course_identifier}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {item.lecture_number || '—'}
+                              </div>
+                            </div>
+                          ))}
+                          {group.isMerged && (
+                            <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-extrabold text-indigo-800">
+                              مدمج ({group.rows.length} كورسات • نفس المحاضر والوقت • خانة واحدة)
                             </span>
                           )}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {row.lecture_number || '—'}
                         </div>
                       </td>
                       <td className="px-3 py-3 font-semibold text-slate-700">
@@ -410,11 +538,11 @@ export function ZoomLinksManager({
                         >
                           {badge.label}
                         </span>
-                        {row.notification_state === 'sent_to_instructor' ? (
+                        {allSent ? (
                           <div className="mt-1 text-[10px] font-bold text-emerald-700">
                             ✓ تم الإرسال للمحاضر
                           </div>
-                        ) : row.notification_state === 'created_not_sent' ? (
+                        ) : hasAnyUnsent ? (
                           <div className="mt-1 text-[10px] font-bold text-amber-700">
                             لم يُرسل للمحاضر بعد
                           </div>
@@ -464,32 +592,31 @@ export function ZoomLinksManager({
                             <>
                               <button
                                 type="button"
-                                onClick={() => openAssignModal(row)}
+                                onClick={() => openAssignModal(group)}
                                 className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-800"
                               >
                                 <Link2 className="h-3 w-3" />
                                 <span>{row.assignment_id ? 'تعديل' : 'تعيين Zoom'}</span>
                               </button>
 
-                              {row.assignment_id &&
-                                row.notification_state === 'created_not_sent' && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => void handleMarkSentToInstructor(row)}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                    title="تأكيد إرسال رابط Zoom للمحاضر"
-                                  >
-                                    <Send className="h-3 w-3" />
-                                    <span>تم الإرسال للمحاضر</span>
-                                  </button>
-                                )}
-
-                              {row.assignment_id && row.status !== 'cancelled' && (
+                              {hasAnyUnsent && (
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => void handleCancel(row)}
+                                  onClick={() => void handleMarkSentToInstructor(group)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  title="تأكيد إرسال رابط Zoom للمحاضر"
+                                >
+                                  <Send className="h-3 w-3" />
+                                  <span>تم الإرسال للمحاضر</span>
+                                </button>
+                              )}
+
+                              {hasActiveAssignment && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleCancel(group)}
                                   className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100 disabled:opacity-50"
                                   title="إلغاء اجتماع Zoom"
                                 >
@@ -497,11 +624,11 @@ export function ZoomLinksManager({
                                 </button>
                               )}
 
-                              {row.assignment_id && row.status === 'cancelled' && (
+                              {hasCancelledAssignment && !hasActiveAssignment && (
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => void handleRestore(row)}
+                                  onClick={() => void handleRestore(group)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                                 >
                                   <RotateCcw className="h-3 w-3" />
@@ -533,10 +660,10 @@ export function ZoomLinksManager({
       </div>
 
       {/* Assign / Edit Zoom Room Modal */}
-      {assignTarget && (
+      {assignGroup && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4"
-          onClick={() => setAssignTarget(null)}
+          onClick={() => setAssignGroup(null)}
         >
           <div
             className="w-full max-w-lg rounded-2xl bg-white shadow-2xl"
@@ -548,12 +675,12 @@ export function ZoomLinksManager({
                   تعيين روم Zoom – Assign Zoom Room
                 </h3>
                 <p className="text-xs text-sky-200" dir="ltr">
-                  {assignTarget.display_course_title} • {assignTarget.start_time} – {assignTarget.end_time}
+                  {assignGroup.displayTitle} • {assignGroup.primary.start_time} – {assignGroup.primary.end_time}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setAssignTarget(null)}
+                onClick={() => setAssignGroup(null)}
                 className="rounded-lg p-1 text-blue-200 hover:bg-white/10"
               >
                 <X className="h-4 w-4" />
@@ -671,7 +798,7 @@ export function ZoomLinksManager({
             <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3">
               <button
                 type="button"
-                onClick={() => setAssignTarget(null)}
+                onClick={() => setAssignGroup(null)}
                 className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
               >
                 إلغاء
