@@ -325,7 +325,11 @@ export const api = {
     }>(`/production/queue${suffix}`);
   },
 
-  submitToProductionQueue: (payload: { lecture_ids: number[]; shift_id?: number }) =>
+  submitToProductionQueue: (payload: {
+    lecture_ids: number[];
+    shift_id?: number;
+    operational_date?: string;
+  }) =>
     request<{
       message: string;
       submitted_count: number;
@@ -629,6 +633,43 @@ export const api = {
       }
     ),
 
+  openNewShiftForShift: (shiftId: number, operationalDate?: string, reason?: string) =>
+    request<{
+      message: string;
+      operational_date: string;
+      shift_id: number;
+      unlocked_reports: number;
+      override_id: number;
+    }>(`/admin/shifts/${shiftId}/open-new-shift`, {
+      method: 'POST',
+      body: JSON.stringify({
+        operational_date: operationalDate || undefined,
+        reason: reason || undefined,
+        allow_new_day_import: true,
+      }),
+    }),
+
+  openNewShiftForUser: (
+    userId: number,
+    payload?: { operational_date?: string; shift_id?: number; reason?: string }
+  ) =>
+    request<{
+      message: string;
+      operational_date: string;
+      shift_id: number;
+      user_id: number;
+      unlocked_reports: number;
+      override_id: number;
+    }>(`/admin/users/${userId}/open-new-shift`, {
+      method: 'POST',
+      body: JSON.stringify({
+        operational_date: payload?.operational_date || undefined,
+        shift_id: payload?.shift_id || undefined,
+        reason: payload?.reason || undefined,
+        allow_new_day_import: true,
+      }),
+    }),
+
   // Admin: Tasks
   getAdminTasks: (params?: { shift_id?: number; is_active?: string; search?: string }) => {
     const qs = new URLSearchParams();
@@ -764,6 +805,7 @@ export const api = {
       instructor_name?: string;
       instructor_contact?: string;
       notes?: string;
+      operational_date?: string;
     }
   ) => {
     const token = getStoredToken();
@@ -795,25 +837,30 @@ export const api = {
     return data as { message: string; assignment: unknown };
   },
 
-  cancelZoomAssignment: (assignmentId: number, notes?: string) =>
+  cancelZoomAssignment: (assignmentId: number, notes?: string, operationalDate?: string) =>
     request<{ message: string }>(`/zoom/assignments/${assignmentId}/cancel`, {
       method: 'POST',
-      body: JSON.stringify({ notes }),
+      body: JSON.stringify({ notes, operational_date: operationalDate || undefined }),
     }),
 
   markZoomSentToInstructor: (
     assignmentId: number,
-    payload?: { instructor_name?: string; instructor_contact?: string; notes?: string }
+    payload?: {
+      instructor_name?: string;
+      instructor_contact?: string;
+      notes?: string;
+      operational_date?: string;
+    }
   ) =>
     request<{ message: string }>(`/zoom/assignments/${assignmentId}/mark-sent`, {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),
 
-  restoreZoomAssignment: (assignmentId: number, notes?: string) =>
+  restoreZoomAssignment: (assignmentId: number, notes?: string, operationalDate?: string) =>
     request<{ message: string }>(`/zoom/assignments/${assignmentId}/restore`, {
       method: 'POST',
-      body: JSON.stringify({ notes }),
+      body: JSON.stringify({ notes, operational_date: operationalDate || undefined }),
     }),
 
   getZoomActivity: (assignmentId: number) =>
@@ -821,9 +868,17 @@ export const api = {
       `/zoom/assignments/${assignmentId}/activity`
     ),
 
-  undoZoomActivity: (assignmentId: number, activityId: number, reason?: string) =>
+  undoZoomActivity: (
+    assignmentId: number,
+    activityId: number,
+    reason?: string,
+    operationalDate?: string
+  ) =>
     request<{ message: string }>(`/zoom/assignments/${assignmentId}/activity/${activityId}/undo`, {
       method: 'POST',
-      body: JSON.stringify({ reason: reason || undefined }),
+      body: JSON.stringify({
+        reason: reason || undefined,
+        operational_date: operationalDate || undefined,
+      }),
     }),
 };

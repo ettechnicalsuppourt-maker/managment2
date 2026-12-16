@@ -125,8 +125,7 @@ class ZoomAssignmentController extends Controller
             ], 403);
         }
 
-        $lockDate = $lecture->operational_date?->format('Y-m-d')
-            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        $lockDate = $this->resolveZoomLockDate($request, $lecture->operational_date?->format('Y-m-d'));
         if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
             return $lockError;
         }
@@ -174,8 +173,7 @@ class ZoomAssignmentController extends Controller
             return response()->json(['message' => 'غير مصرح لك بتأكيد إرسال روابط Zoom.'], 403);
         }
 
-        $lockDate = $assignment->operational_date?->format('Y-m-d')
-            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        $lockDate = $this->resolveZoomLockDate($request, $assignment->operational_date?->format('Y-m-d'));
         if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
             return $lockError;
         }
@@ -213,8 +211,7 @@ class ZoomAssignmentController extends Controller
             return response()->json(['message' => 'غير مصرح لك بإلغاء روابط Zoom.'], 403);
         }
 
-        $lockDate = $assignment->operational_date?->format('Y-m-d')
-            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        $lockDate = $this->resolveZoomLockDate($request, $assignment->operational_date?->format('Y-m-d'));
         if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
             return $lockError;
         }
@@ -240,8 +237,7 @@ class ZoomAssignmentController extends Controller
             return response()->json(['message' => 'غير مصرح لك باستعادة روابط Zoom.'], 403);
         }
 
-        $lockDate = $assignment->operational_date?->format('Y-m-d')
-            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        $lockDate = $this->resolveZoomLockDate($request, $assignment->operational_date?->format('Y-m-d'));
         if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
             return $lockError;
         }
@@ -320,8 +316,7 @@ class ZoomAssignmentController extends Controller
             return response()->json(['message' => 'غير مصرح لك بالتراجع عن إجراءات Zoom.'], 403);
         }
 
-        $lockDate = $assignment->operational_date?->format('Y-m-d')
-            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        $lockDate = $this->resolveZoomLockDate($request, $assignment->operational_date?->format('Y-m-d'));
         if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
             return $lockError;
         }
@@ -403,6 +398,17 @@ class ZoomAssignmentController extends Controller
         $shift = $user->assignedShift;
 
         return $shift !== null && ($shift->is_overnight || $shift->code === 'night');
+    }
+
+    private function resolveZoomLockDate(Request $request, ?string $fallbackDate = null): ?string
+    {
+        $explicit = $request->input('operational_date') ?? $request->query('operational_date');
+        if (is_string($explicit) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $explicit)) {
+            return $explicit;
+        }
+
+        return $fallbackDate
+            ?? $this->operationalDateService->resolveForShift($request->user()?->assignedShift);
     }
 
     private function serializeAssignment(LectureZoomAssignment $a): array

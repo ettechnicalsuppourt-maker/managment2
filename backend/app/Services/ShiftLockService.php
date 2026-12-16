@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Shift;
+use App\Models\ShiftAdminOverride;
 use App\Models\ShiftHandover;
 use App\Models\ShiftReport;
 use App\Models\User;
@@ -75,6 +76,42 @@ class ShiftLockService
                 'unlocked_at' => now(),
                 'unlocked_by_user_id' => $admin->id,
             ]);
+    }
+
+    /**
+     * Admin: Open a brand new / editable shift session for a shift (or specific employee) on the target date.
+     * - Unlocks any saved-report locks on both the target date AND the previous date (so carried-over lectures never block)
+     * - Records a ShiftAdminOverride allowing MXC imports for the new operational date even if prior-day closure is pending
+     *
+     * @return array{unlocked_reports: int, override: ShiftAdminOverride}
+     */
+    public function openNewShift(
+        Shift $shift,
+        string $operationalDate,
+        User $admin,
+        ?User $targetUser = null,
+        ?string $reason = null,
+        bool $allowNewDayImport = true
+    ): array {
+        $prevDate = Carbon::parse($operationalDate)->subDay()->toDateString();
+
+        $unlockedToday = $this->unlockShift($shift->id, $operationalDate, $admin);
+        $unlockedPrev = $this->unlockShift($shift->id, $prevDate, $admin);
+
+        $override = ShiftAdminOverride::create([
+            'shift_id' => $shift->id,
+            'user_id' => $targetUser?->id,
+            'operational_date' => $operationalDate,
+            'opened_by_user_id' => $admin->id,
+            'allow_new_day_import' => $allowNewDayImport,
+            'reason' => $reason !== null && trim($reason) !== '' ? trim($reason) : null,
+            'opened_at' => now(),
+        ]);
+
+        return [
+            'unlocked_reports' => $unlockedToday + $unlockedPrev,
+            'override' => $override,
+        ];
     }
 
     /**

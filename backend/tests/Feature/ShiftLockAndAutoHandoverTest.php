@@ -320,4 +320,95 @@ class ShiftLockAndAutoHandoverTest extends TestCase
             ])
             ->assertStatus(423);
     }
+
+    public function test_overnight_shift_dec16_to_dec17_no_deadlock_and_admin_can_open_new_shift_for_employee(): void
+    {
+        $admin = User::where('username', 'admin')->firstOrFail();
+        $nightLead = User::where('username', 'night_lead')->firstOrFail();
+
+        // Day 1 (2026-12-16): Overnight shift imports 1 lecture, assigns Zoom, and saves report (locking Dec 16)
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/mxc/lectures/import', [
+                'operational_date' => '2026-12-16',
+                'submit_to_production' => true,
+                'lectures' => [[
+                    'course_name' => 'Dec16 Course',
+                    'course_identifier' => '616',
+                    'lecture_number' => 'محاضرة 1',
+                    'instructor_name' => 'م. سامي',
+                    'lecture_date' => '2026-12-16',
+                    'start_time' => '06:00 PM',
+                    'end_time' => '09:00 PM',
+                ]],
+            ])
+            ->assertCreated();
+
+        $lecture16 = Lecture::firstOrFail();
+        $prod16 = LectureProduction::firstOrFail();
+
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/reports', [
+                'report_date' => '2026-12-16',
+                'channel' => 'saved',
+            ])
+            ->assertCreated();
+
+        // Day 2 (2026-12-17): Overnight shift is NOT locked on Dec 17 -> can update Zoom & production with operational_date=2026-12-17 (no deadlock!)
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$lecture16->id}/assign", [
+                'zoom_room_number' => 2,
+                'meeting_url' => 'https://us06web.zoom.us/j/222333444',
+                'operational_date' => '2026-12-17',
+            ])
+            ->assertCreated();
+
+        // Without Admin override, importing new Dec 17 MXC lecture is blocked by Daily Closure (409) since Dec 16 isn't completed yet
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/mxc/lectures/import', [
+                'operational_date' => '2026-12-17',
+                'submit_to_production' => true,
+                'lectures' => [[
+                    'course_name' => 'Dec17 Course',
+                    'course_identifier' => '617',
+                    'lecture_number' => 'محاضرة 1',
+                    'instructor_name' => 'م. طارق',
+                    'lecture_date' => '2026-12-17',
+                ]],
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'DAILY_CLOSURE_REQUIRED');
+
+        // Admin clicks "فتح شيفت جديد" for night_lead on 2026-12-17
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/users/{$nightLead->id}/open-new-shift", [
+                'operational_date' => '2026-12-17',
+                'reason' => 'فتح شيفت جديد لليوم 17',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('user_id', $nightLead->id)
+            ->assertJsonPath('operational_date', '2026-12-17');
+
+        // Now Overnight shift can immediately import Dec 17 lectures AND edit/complete Dec 16 lectures freely!
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/mxc/lectures/import', [
+                'operational_date' => '2026-12-17',
+                'submit_to_production' => true,
+                'lectures' => [[
+                    'course_name' => 'Dec17 Course',
+                    'course_identifier' => '617',
+                    'lecture_number' => 'محاضرة 1',
+                    'instructor_name' => 'م. طارق',
+                    'lecture_date' => '2026-12-17',
+                ]],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('summary.successfully_imported', 1);
+
+        $this->actingAs($nightLead, 'sanctum')
+            ->patchJson("/api/production/{$prod16->id}/status", [
+                'status' => LectureProduction::STATUS_COMPLETED,
+                'operational_date' => '2026-12-17',
+            ])
+            ->assertOk();
+    }
 }

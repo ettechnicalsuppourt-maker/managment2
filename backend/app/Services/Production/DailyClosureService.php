@@ -4,6 +4,7 @@ namespace App\Services\Production;
 
 use App\Models\Lecture;
 use App\Models\LectureProduction;
+use App\Models\ShiftAdminOverride;
 use Carbon\Carbon;
 
 class DailyClosureService
@@ -151,8 +152,16 @@ class DailyClosureService
         $totalBlockingUncompleted = count($serializedRemaining);
         $isClosed = $totalBlockingUncompleted === 0 && ($completedCount === $totalCount);
 
+        // If an Admin explicitly opened a new shift for $targetOperationalDate, allow importing
+        // new lectures immediately while still surfacing any remaining prior-day items for visibility.
+        $hasAdminOverride = ShiftAdminOverride::whereDate('operational_date', $targetOperationalDate)
+            ->where('allow_new_day_import', true)
+            ->exists();
+
+        $canImport = $isClosed || $hasAdminOverride;
+
         $blockingReason = null;
-        if (! $isClosed) {
+        if (! $canImport) {
             $blockingReason = "لا يمكن استيراد محاضرات يوم جديد ({$targetOperationalDate}) قبل إغلاق 100% من محاضرات اليوم التشغيلي السابق ({$evaluatedDate}). المتبقي غير المكتمل: {$totalBlockingUncompleted} محاضرة.";
         }
 
@@ -165,7 +174,8 @@ class DailyClosureService
             'uncompleted_lectures_count' => $uncompletedCount,
             'total_blocking_uncompleted_count' => $totalBlockingUncompleted,
             'is_closed' => $isClosed,
-            'can_import' => $isClosed,
+            'admin_override' => $hasAdminOverride,
+            'can_import' => $canImport,
             'blocking_reason' => $blockingReason,
             'status_breakdown' => $statusBreakdown,
             'remaining_lectures' => $serializedRemaining,

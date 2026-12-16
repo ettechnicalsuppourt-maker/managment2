@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Shift;
+use App\Models\User;
 use App\Services\OperationalDateService;
 use App\Services\ShiftLockService;
 use Illuminate\Http\JsonResponse;
@@ -158,5 +159,79 @@ class ShiftController extends Controller
             'unlocked_count' => $count,
             'operational_date' => $date,
         ]);
+    }
+
+    public function openNewShift(
+        Request $request,
+        Shift $shift,
+        ShiftLockService $shiftLockService,
+        OperationalDateService $operationalDateService
+    ): JsonResponse {
+        $validated = $request->validate([
+            'operational_date' => ['nullable', 'date_format:Y-m-d'],
+            'reason' => ['nullable', 'string', 'max:500'],
+            'allow_new_day_import' => ['sometimes', 'boolean'],
+        ]);
+
+        $date = $validated['operational_date'] ?? $operationalDateService->resolveForShift($shift);
+        $result = $shiftLockService->openNewShift(
+            shift: $shift,
+            operationalDate: $date,
+            admin: $request->user(),
+            targetUser: null,
+            reason: $validated['reason'] ?? null,
+            allowNewDayImport: (bool) ($validated['allow_new_day_import'] ?? true)
+        );
+
+        return response()->json([
+            'message' => "تم فتح شيفت جديد ({$shift->name}) لتاريخ {$date} بنجاح، ويمكن للموظفين التعديل واستيراد المحاضرات الآن.",
+            'operational_date' => $date,
+            'shift_id' => $shift->id,
+            'unlocked_reports' => $result['unlocked_reports'],
+            'override_id' => $result['override']->id,
+        ], 201);
+    }
+
+    public function openNewShiftForUser(
+        Request $request,
+        User $user,
+        ShiftLockService $shiftLockService,
+        OperationalDateService $operationalDateService
+    ): JsonResponse {
+        $validated = $request->validate([
+            'shift_id' => ['nullable', 'integer', 'exists:shifts,id'],
+            'operational_date' => ['nullable', 'date_format:Y-m-d'],
+            'reason' => ['nullable', 'string', 'max:500'],
+            'allow_new_day_import' => ['sometimes', 'boolean'],
+        ]);
+
+        $shift = ! empty($validated['shift_id'])
+            ? Shift::findOrFail($validated['shift_id'])
+            : $user->assignedShift;
+
+        if (! $shift) {
+            return response()->json([
+                'message' => 'هذا الموظف غير معيّن على شيفت حالياً. يرجى تخصيص شيفت له أولاً.',
+            ], 422);
+        }
+
+        $date = $validated['operational_date'] ?? $operationalDateService->resolveForShift($shift);
+        $result = $shiftLockService->openNewShift(
+            shift: $shift,
+            operationalDate: $date,
+            admin: $request->user(),
+            targetUser: $user,
+            reason: $validated['reason'] ?? null,
+            allowNewDayImport: (bool) ($validated['allow_new_day_import'] ?? true)
+        );
+
+        return response()->json([
+            'message' => "تم فتح شيفت جديد للموظف {$user->name} ({$shift->name}) لتاريخ {$date} بنجاح، ويمكنه التعديل والعمل الآن بشكل طبيعي.",
+            'operational_date' => $date,
+            'shift_id' => $shift->id,
+            'user_id' => $user->id,
+            'unlocked_reports' => $result['unlocked_reports'],
+            'override_id' => $result['override']->id,
+        ], 201);
     }
 }

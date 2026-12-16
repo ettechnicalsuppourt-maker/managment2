@@ -91,6 +91,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::put('/users/{user}', [AdminUserController::class, 'update']);
         Route::patch('/users/{user}/toggle-active', [AdminUserController::class, 'toggleActive']);
         Route::post('/users/{user}/reset-password', [AdminUserController::class, 'resetPassword']);
+        Route::post('/users/{user}/open-new-shift', [AdminShiftController::class, 'openNewShiftForUser']);
         Route::delete('/users/{user}', [AdminUserController::class, 'destroy']);
 
         // Shift Management
@@ -99,6 +100,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::put('/shifts/{shift}', [AdminShiftController::class, 'update']);
         Route::delete('/shifts/{shift}', [AdminShiftController::class, 'destroy']);
         Route::post('/shifts/{shift}/unlock', [AdminShiftController::class, 'unlock']);
+        Route::post('/shifts/{shift}/open-new-shift', [AdminShiftController::class, 'openNewShift']);
 
         // Task Management
         Route::get('/tasks', [AdminTaskController::class, 'index']);

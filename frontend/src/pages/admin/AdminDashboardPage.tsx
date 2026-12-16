@@ -27,6 +27,7 @@ export function AdminDashboardPage() {
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [unlockingShiftId, setUnlockingShiftId] = useState<number | null>(null);
+  const [openingUserId, setOpeningUserId] = useState<number | null>(null);
 
   const loadAnalytics = useCallback(
     async (targetDate?: string) => {
@@ -53,17 +54,31 @@ export function AdminDashboardPage() {
     void loadAnalytics(newDate);
   };
 
-  const handleUnlockShift = async (shiftId: number) => {
+  const handleOpenNewShift = async (shiftId: number) => {
     if (!analytics) return;
     setUnlockingShiftId(shiftId);
     try {
-      const res = await api.unlockAdminShift(shiftId, analytics.date);
+      const res = await api.openNewShiftForShift(shiftId, analytics.date);
       toast(res.message, 'success');
       await loadAnalytics(analytics.date);
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : 'تعذر إعادة فتح الشيفت للتعديل.', 'error');
+      toast(err instanceof ApiError ? err.message : 'تعذر فتح شيفت جديد.', 'error');
     } finally {
       setUnlockingShiftId(null);
+    }
+  };
+
+  const handleOpenNewShiftForUser = async (userId: number) => {
+    if (!analytics) return;
+    setOpeningUserId(userId);
+    try {
+      const res = await api.openNewShiftForUser(userId, { operational_date: analytics.date });
+      toast(res.message, 'success');
+      await loadAnalytics(analytics.date);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'تعذر فتح شيفت جديد للموظف.', 'error');
+    } finally {
+      setOpeningUserId(null);
     }
   };
 
@@ -269,31 +284,35 @@ export function AdminDashboardPage() {
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3">
                 {sp.is_locked ? (
-                  <>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
-                      <Lock className="h-3 w-3" />
-                      <span>مغلق بعد حفظ التقرير</span>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={unlockingShiftId === sp.shift_id}
-                      onClick={() => void handleUnlockShift(sp.shift_id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60"
-                    >
-                      {unlockingShiftId === sp.shift_id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Unlock className="h-3 w-3" />
-                      )}
-                      <span>السماح بالتعديل (فتح الشيفت)</span>
-                    </button>
-                  </>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
+                    <Lock className="h-3 w-3" />
+                    <span>مغلق بعد حفظ التقرير</span>
+                  </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
                     <Unlock className="h-3 w-3" />
                     <span>مفتوح للتعديل</span>
                   </span>
                 )}
+                <button
+                  type="button"
+                  disabled={unlockingShiftId === sp.shift_id}
+                  onClick={() => void handleOpenNewShift(sp.shift_id)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold shadow-xs transition disabled:opacity-60',
+                    sp.is_locked
+                      ? 'bg-amber-600 text-white hover:bg-amber-700'
+                      : 'border border-navy-200 bg-navy-50 text-navy-900 hover:bg-navy-100'
+                  )}
+                  title="فتح شيفت جديد لهذا التاريخ مع فك القفل والسماح بالاستيراد والتعديل"
+                >
+                  {unlockingShiftId === sp.shift_id ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Unlock className="h-3 w-3" />
+                  )}
+                  <span>{sp.is_locked ? 'فتح شيفت جديد / السماح بالتعديل' : 'فتح شيفت جديد'}</span>
+                </button>
               </div>
             </div>
           ))}
@@ -328,6 +347,7 @@ export function AdminDashboardPage() {
                 <th className="px-5 py-3.5">نسبة اليوم</th>
                 <th className="px-5 py-3.5">إجمالي التقارير</th>
                 <th className="px-5 py-3.5">متوسط الإنجاز بالتقارير</th>
+                <th className="px-5 py-3.5 text-center">إجراء سريع</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -376,11 +396,31 @@ export function AdminDashboardPage() {
                   <td className="whitespace-nowrap px-5 py-3.5 font-bold text-emerald-700">
                     {emp.avg_report_completion}%
                   </td>
+                  <td className="whitespace-nowrap px-5 py-3.5 text-center">
+                    {emp.shift_id ? (
+                      <button
+                        type="button"
+                        disabled={openingUserId === emp.user_id}
+                        onClick={() => void handleOpenNewShiftForUser(emp.user_id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60"
+                        title="فتح شيفت جديد لهذا الموظف لتاريخ اليوم مع السماح بالتعديل والاستيراد"
+                      >
+                        {openingUserId === emp.user_id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Unlock className="h-3.5 w-3.5" />
+                        )}
+                        <span>فتح شيفت جديد</span>
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </td>
                 </tr>
               ))}
               {employee_performance.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="px-5 py-10 text-center text-sm text-slate-500">
                     لا يوجد مسؤولو شيفتات مسجلون بعد.
                   </td>
                 </tr>

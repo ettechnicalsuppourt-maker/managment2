@@ -201,6 +201,7 @@ export function ZoomLinksManager({
           instructor_name: row.instructor_name || undefined,
           instructor_contact: instructorContact.trim() || undefined,
           notes: assignNotes.trim() || undefined,
+          operational_date: operationalDate,
         });
         lastMessage = res.message;
       }
@@ -240,6 +241,7 @@ export function ZoomLinksManager({
         await api.markZoomSentToInstructor(row.assignment_id!, {
           instructor_name: row.instructor_name || undefined,
           instructor_contact: row.instructor_contact || undefined,
+          operational_date: operationalDate,
         });
       }
       toast('تم تأكيد إرسال رابط Zoom للمحاضر بنجاح.', 'success');
@@ -261,7 +263,7 @@ export function ZoomLinksManager({
     setBusyGroupKey(group.key);
     try {
       for (const row of targets) {
-        await api.cancelZoomAssignment(row.assignment_id!);
+        await api.cancelZoomAssignment(row.assignment_id!, undefined, operationalDate);
       }
       toast('تم إلغاء تعيين Zoom بنجاح.', 'success');
       await fetchZoomDashboard();
@@ -279,7 +281,7 @@ export function ZoomLinksManager({
     setBusyGroupKey(group.key);
     try {
       for (const row of targets) {
-        await api.restoreZoomAssignment(row.assignment_id!);
+        await api.restoreZoomAssignment(row.assignment_id!, undefined, operationalDate);
       }
       toast('تمت استعادة تعيين Zoom بنجاح.', 'success');
       await fetchZoomDashboard();

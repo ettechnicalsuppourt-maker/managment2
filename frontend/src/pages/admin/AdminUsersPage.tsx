@@ -7,6 +7,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Unlock,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -185,6 +186,20 @@ export function AdminUsersPage() {
     }
   };
 
+  const [openingShiftUserId, setOpeningShiftUserId] = useState<number | null>(null);
+
+  const handleOpenNewShiftForUser = async (u: User) => {
+    setOpeningShiftUserId(u.id);
+    try {
+      const res = await api.openNewShiftForUser(u.id);
+      toast(res.message, 'success');
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'تعذر فتح شيفت جديد للموظف.', 'error');
+    } finally {
+      setOpeningShiftUserId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -317,6 +332,22 @@ export function AdminUsersPage() {
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5">
                         <div className="flex items-center justify-center gap-1.5">
+                          {u.assigned_shift && (
+                            <button
+                              type="button"
+                              disabled={openingShiftUserId === u.id}
+                              onClick={() => void handleOpenNewShiftForUser(u)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-60"
+                              title="فتح شيفت جديد لهذا الموظف لتاريخ اليوم مع فك القفل والسماح بالتعديل والاستيراد"
+                            >
+                              {openingShiftUserId === u.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Unlock className="h-3.5 w-3.5" />
+                              )}
+                              <span>فتح شيفت جديد</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}

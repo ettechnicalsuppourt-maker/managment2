@@ -501,6 +501,7 @@ export function MxcLectureImporter({
           closure={closureStatus}
           loading={loadingClosure}
           shiftId={shiftId}
+          operationalDate={operationalDate}
           onRefresh={() => void fetchClosureStatus()}
           onLectureUpdated={() => {
             void fetchClosureStatus();

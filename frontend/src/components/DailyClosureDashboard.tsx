@@ -18,6 +18,7 @@ interface DailyClosureDashboardProps {
   closure: DailyClosureStatus | null;
   loading: boolean;
   shiftId: number;
+  operationalDate?: string;
   onRefresh: () => void;
   onLectureUpdated: () => void;
 }
@@ -44,6 +45,7 @@ export function DailyClosureDashboard({
   closure,
   loading,
   shiftId,
+  operationalDate,
   onRefresh,
   onLectureUpdated,
 }: DailyClosureDashboardProps) {
@@ -79,6 +81,7 @@ export function DailyClosureDashboard({
     try {
       const res = await api.updateProductionStatus(row.production_id, {
         status: 'completed',
+        operational_date: operationalDate,
       });
       toast(res.message || 'تم تأكيد إغلاق المحاضرة كمكتملة بنجاح.', 'success');
       onLectureUpdated();
@@ -95,6 +98,7 @@ export function DailyClosureDashboard({
       const res = await api.submitToProductionQueue({
         lecture_ids: [row.lecture_id],
         shift_id: shiftId,
+        operational_date: operationalDate,
       });
       toast(res.message || 'تم إرسال المحاضرة لقائمة الإنتاج.', 'success');
       onLectureUpdated();
