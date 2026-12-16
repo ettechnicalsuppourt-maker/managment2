@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\User;
 use App\Models\ZoomRoom;
 use App\Services\OperationalDateService;
+use App\Services\ShiftLockService;
 use App\Services\Zoom\ZoomAssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,7 +19,8 @@ class ZoomAssignmentController extends Controller
 {
     public function __construct(
         private readonly ZoomAssignmentService $zoomService,
-        private readonly OperationalDateService $operationalDateService
+        private readonly OperationalDateService $operationalDateService,
+        private readonly ShiftLockService $shiftLockService
     ) {}
 
     /**
@@ -36,6 +38,10 @@ class ZoomAssignmentController extends Controller
         $operationalDate = ($dateParam && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateParam))
             ? $dateParam
             : ($shift ? $this->operationalDateService->resolveForShift($shift) : now()->toDateString());
+
+        if ($canManage && ! $user->isAdmin() && $this->shiftLockService->getActiveLock($shift, $operationalDate) !== null) {
+            $canManage = false;
+        }
 
         $rooms = $this->zoomService->buildRoomAvailability($operationalDate);
 
@@ -119,6 +125,12 @@ class ZoomAssignmentController extends Controller
             ], 403);
         }
 
+        $lockDate = $lecture->operational_date?->format('Y-m-d')
+            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
+            return $lockError;
+        }
+
         $validated = $request->validate([
             'zoom_room_number' => ['required', 'integer', 'min:0', 'max:99'],
             'meeting_url' => ['nullable', 'string', 'max:500'],
@@ -162,6 +174,12 @@ class ZoomAssignmentController extends Controller
             return response()->json(['message' => 'غير مصرح لك بتأكيد إرسال روابط Zoom.'], 403);
         }
 
+        $lockDate = $assignment->operational_date?->format('Y-m-d')
+            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
+            return $lockError;
+        }
+
         $validated = $request->validate([
             'instructor_name' => ['nullable', 'string', 'max:255'],
             'instructor_contact' => ['nullable', 'string', 'max:255'],
@@ -195,6 +213,12 @@ class ZoomAssignmentController extends Controller
             return response()->json(['message' => 'غير مصرح لك بإلغاء روابط Zoom.'], 403);
         }
 
+        $lockDate = $assignment->operational_date?->format('Y-m-d')
+            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
+            return $lockError;
+        }
+
         $validated = $request->validate([
             'notes' => ['nullable', 'string', 'max:1500'],
         ]);
@@ -214,6 +238,12 @@ class ZoomAssignmentController extends Controller
     {
         if (! $this->canManageZoom($request->user())) {
             return response()->json(['message' => 'غير مصرح لك باستعادة روابط Zoom.'], 403);
+        }
+
+        $lockDate = $assignment->operational_date?->format('Y-m-d')
+            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
+            return $lockError;
         }
 
         $validated = $request->validate([
@@ -288,6 +318,12 @@ class ZoomAssignmentController extends Controller
     ): JsonResponse {
         if (! $this->canManageZoom($request->user())) {
             return response()->json(['message' => 'غير مصرح لك بالتراجع عن إجراءات Zoom.'], 403);
+        }
+
+        $lockDate = $assignment->operational_date?->format('Y-m-d')
+            ?? $this->operationalDateService->resolveForShift($request->user()->assignedShift);
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $request->user()->assignedShift, $lockDate)) {
+            return $lockError;
         }
 
         $validated = $request->validate([

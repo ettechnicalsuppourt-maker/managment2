@@ -32,6 +32,7 @@ interface ShiftActivitiesPanelProps {
   shiftId: number;
   operationalDate: string;
   isAdmin: boolean;
+  isLocked?: boolean;
   activities: ShiftActivityItem[];
   onActivitiesChanged: (next: ShiftActivityItem[]) => void;
 }
@@ -40,6 +41,7 @@ export function ShiftActivitiesPanel({
   shiftId,
   operationalDate,
   isAdmin,
+  isLocked = false,
   activities,
   onActivitiesChanged,
 }: ShiftActivitiesPanelProps) {
@@ -57,6 +59,7 @@ export function ShiftActivitiesPanel({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLocked) return;
     if (!description.trim()) {
       toast('يرجى كتابة وصف الإنجاز أو النشاط.', 'error');
       return;
@@ -137,6 +140,7 @@ export function ShiftActivitiesPanel({
         </span>
       </div>
 
+      {!isLocked && (
       <form onSubmit={(e) => void handleAdd(e)} className="space-y-3 border-b border-slate-100 bg-slate-50/60 p-5">
         <div>
           <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -243,6 +247,7 @@ export function ShiftActivitiesPanel({
           </div>
         </div>
       </form>
+      )}
 
       {activities.length > 0 && (
         <ul className="divide-y divide-slate-100">
@@ -270,12 +275,12 @@ export function ShiftActivitiesPanel({
                 <div className="flex items-center gap-1">
                   <Tag className="h-3.5 w-3.5 text-slate-400" />
                   <select
-                    disabled={busyId === act.id}
+                    disabled={isLocked || busyId === act.id}
                     value={act.category}
                     onChange={(e) =>
                       void handleReclassify(act, e.target.value as ShiftActivityCategory)
                     }
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-navy-900 outline-none"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-navy-900 outline-none disabled:opacity-60"
                     title="تغيير تصنيف النشاط داخل التقرير"
                   >
                     {CATEGORY_OPTIONS.map((opt) => (
@@ -286,15 +291,17 @@ export function ShiftActivitiesPanel({
                   </select>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={busyId === act.id}
-                  onClick={() => void handleDelete(act.id)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                  title="حذف النشاط"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    disabled={busyId === act.id}
+                    onClick={() => void handleDelete(act.id)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    title="حذف النشاط"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </li>
           ))}

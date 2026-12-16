@@ -7,13 +7,15 @@ use App\Models\LectureProduction;
 use App\Models\Shift;
 use App\Models\ShiftActivity;
 use App\Services\OperationalDateService;
+use App\Services\ShiftLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ShiftActivityController extends Controller
 {
     public function __construct(
-        private readonly OperationalDateService $operationalDateService
+        private readonly OperationalDateService $operationalDateService,
+        private readonly ShiftLockService $shiftLockService
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -75,6 +77,11 @@ class ShiftActivityController extends Controller
 
         $activityDate = $validated['activity_date']
             ?? $this->operationalDateService->resolveForShift($shift);
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $shift, $activityDate)) {
+            return $lockError;
+        }
+
         $status = $validated['status'] ?? ShiftActivity::STATUS_COMPLETED;
         $requestedCategory = $validated['category'] ?? 'auto';
         $category = ($requestedCategory === 'auto' || $requestedCategory === '')
@@ -123,6 +130,10 @@ class ShiftActivityController extends Controller
             return response()->json(['message' => 'غير مصرح لك بتعديل هذا النشاط.'], 403);
         }
 
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $activity->shift_id, $activity->activity_date?->format('Y-m-d'))) {
+            return $lockError;
+        }
+
         $categories = implode(',', ShiftActivity::ALL_CATEGORIES);
         $validated = $request->validate([
             'description' => ['sometimes', 'required', 'string', 'max:1000'],
@@ -158,6 +169,10 @@ class ShiftActivityController extends Controller
         $user = $request->user();
         if (! $user->isAdmin() && (int) $activity->user_id !== (int) $user->id) {
             return response()->json(['message' => 'غير مصرح لك بحذف هذا النشاط.'], 403);
+        }
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $activity->shift_id, $activity->activity_date?->format('Y-m-d'))) {
+            return $lockError;
         }
 
         $activity->delete();

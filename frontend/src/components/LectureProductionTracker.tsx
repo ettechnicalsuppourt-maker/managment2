@@ -36,6 +36,7 @@ interface LectureProductionTrackerProps {
   isNightShift: boolean;
   operationalDate: string;
   isAdmin: boolean;
+  isLocked?: boolean;
   refreshSignal?: number;
   onQueueMutated?: () => void;
 }
@@ -76,6 +77,7 @@ export function LectureProductionTracker({
   isNightShift,
   operationalDate,
   isAdmin,
+  isLocked = false,
   refreshSignal = 0,
   onQueueMutated,
 }: LectureProductionTrackerProps) {
@@ -196,6 +198,7 @@ export function LectureProductionTracker({
   };
 
   const handleClaimSelected = async (ids?: number[]) => {
+    if (isLocked) return;
     const targetIds = ids ?? selectedIds;
     if (targetIds.length === 0) {
       toast('يرجى تحديد محاضرة واحدة على الأقل أولاً.', 'error');
@@ -207,6 +210,7 @@ export function LectureProductionTracker({
       const res = await api.claimProductionLectures({
         production_ids: targetIds,
         shift_id: isAdmin ? shiftId : undefined,
+        operational_date: operationalDate,
       });
       if (res.conflicts.length > 0) {
         const conflictMsg = res.conflicts
@@ -236,7 +240,7 @@ export function LectureProductionTracker({
   };
 
   const handleSubmitVimeo = async () => {
-    if (!vimeoTarget) return;
+    if (!vimeoTarget || isLocked) return;
 
     setSavingVimeo(true);
     try {
@@ -244,6 +248,7 @@ export function LectureProductionTracker({
         vimeo_url: vimeoUrl.trim() || undefined,
         production_notes: vimeoNotes.trim() || undefined,
         shift_id: isAdmin ? shiftId : undefined,
+        operational_date: operationalDate,
       });
       toast(res.message, 'success');
       setVimeoTarget(null);
@@ -263,11 +268,13 @@ export function LectureProductionTracker({
     item: LectureProductionItem,
     nextStatus: ProductionStatus
   ) => {
+    if (isLocked) return;
     setUpdatingStatusId(item.id);
     try {
       const res = await api.updateProductionStatus(item.id, {
         status: nextStatus,
         shift_id: isAdmin ? shiftId : undefined,
+        operational_date: operationalDate,
       });
       toast(res.message, 'success');
       await fetchQueue();
@@ -286,7 +293,7 @@ export function LectureProductionTracker({
     setActivityTarget(item);
     setLoadingActivity(true);
     try {
-      const res = await api.getProductionActivity(item.id);
+      const res = await api.getProductionActivity(item.id, operationalDate);
       setActivities(res.activities);
     } catch {
       setActivities([]);
@@ -296,6 +303,7 @@ export function LectureProductionTracker({
   };
 
   const handleSaveHandover = async () => {
+    if (isLocked) return;
     setSavingHandover(true);
     try {
       const res = await api.saveShiftHandover({
@@ -350,9 +358,10 @@ export function LectureProductionTracker({
           <td className="px-3 py-3 text-center">
             <input
               type="checkbox"
+              disabled={isLocked}
               checked={selectedIds.includes(item.id)}
               onChange={() => toggleSelect(item.id)}
-              className="h-4 w-4 rounded border-slate-300 text-navy-900"
+              className="h-4 w-4 rounded border-slate-300 text-navy-900 disabled:opacity-50"
             />
           </td>
         )}
@@ -464,7 +473,7 @@ export function LectureProductionTracker({
 
         <td className="px-3 py-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {item.status !== 'completed' && (
+            {!isLocked && item.status !== 'completed' && (
               <>
                 {(!item.assigned_to_user_id ||
                   (item.assigned_shift_id !== null && item.assigned_shift_id !== shiftId)) &&
@@ -709,28 +718,32 @@ export function LectureProductionTracker({
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={toggleSelectAll}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>{allVisibleSelected ? 'إلغاء التحديد' : 'تحديد الكل'}</span>
-              </button>
+              {!isLocked && (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleSelectAll}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{allVisibleSelected ? 'إلغاء التحديد' : 'تحديد الكل'}</span>
+                  </button>
 
-              <button
-                type="button"
-                disabled={claiming || selectedIds.length === 0}
-                onClick={() => void handleClaimSelected()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-navy-800 disabled:opacity-50"
-              >
-                {claiming ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play className="h-3.5 w-3.5 text-sky-300" />
-                )}
-                <span>بدء الإنتاج / Assign to Me ({selectedIds.length})</span>
-              </button>
+                  <button
+                    type="button"
+                    disabled={claiming || selectedIds.length === 0}
+                    onClick={() => void handleClaimSelected()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-navy-800 disabled:opacity-50"
+                  >
+                    {claiming ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 text-sky-300" />
+                    )}
+                    <span>بدء الإنتاج / Assign to Me ({selectedIds.length})</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -873,6 +886,7 @@ export function LectureProductionTracker({
           </div>
         )}
 
+        {!isLocked && (
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
           <textarea
             rows={2}
@@ -895,6 +909,7 @@ export function LectureProductionTracker({
             <span>حفظ تسليم الشيفت</span>
           </button>
         </div>
+        )}
       </section>
 
       {/* Vimeo Upload Tracking Modal */}
@@ -989,6 +1004,8 @@ export function LectureProductionTracker({
         target={activityTarget}
         activities={activities}
         loading={loadingActivity}
+        isLocked={isLocked}
+        operationalDate={operationalDate}
         onClose={() => setActivityTarget(null)}
         onUndoCompleted={async () => {
           if (activityTarget) {

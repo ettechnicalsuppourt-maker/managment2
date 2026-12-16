@@ -88,7 +88,14 @@ class ReportDeduplicationAndRollbackTest extends TestCase
         $this->assertStringContainsString('CMRP 81', $remainingPart1);
         $this->assertStringNotContainsString('PMP 595', $remainingPart1);
 
-        // 4 & 5. Generate second Evening Shift report -> same upload MUST NOT appear again!
+        // 4 & 5. Even after Admin unlocks the shift and a second report is generated, same upload MUST NOT appear again!
+        $admin = User::where('username', 'admin')->firstOrFail();
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/shifts/{$eveningLead->assigned_shift_id}/unlock", [
+                'operational_date' => '2026-12-15',
+            ])
+            ->assertOk();
+
         $report2Res = $this->actingAs($eveningLead, 'sanctum')
             ->postJson('/api/reports', [
                 'report_date' => '2026-12-15',
@@ -113,17 +120,19 @@ class ReportDeduplicationAndRollbackTest extends TestCase
         $this->assertStringContainsString('CMRP 81', $nightText);
         $this->assertStringNotContainsString('PMP 595', $nightText);
 
-        // 7 & 8. New legitimate Vimeo upload activity for the same lecture -> ONLY the new activity is reportable
+        // 7 & 8. New legitimate Vimeo upload activity on today's operational day -> ONLY the new activity is reportable
+        $todayDate = now()->toDateString();
         $this->actingAs($eveningLead, 'sanctum')
             ->postJson("/api/production/{$pmpProd->id}/vimeo", [
                 'vimeo_url' => 'https://vimeo.com/777000222',
                 'production_notes' => 'تم رفع نسخة محدثة بصوت محسّن',
+                'operational_date' => $todayDate,
             ])
             ->assertOk();
 
         $report3Res = $this->actingAs($eveningLead, 'sanctum')
             ->postJson('/api/reports', [
-                'report_date' => '2026-12-16',
+                'report_date' => $todayDate,
                 'include_pending' => false,
                 'channel' => 'saved',
             ])
@@ -256,6 +265,19 @@ class ReportDeduplicationAndRollbackTest extends TestCase
             ->where('action', LectureProductionActivity::ACTION_UPLOADED_VIMEO)
             ->latest('id')
             ->firstOrFail();
+
+        // Shift is locked after saving report -> direct undo by employee is blocked (423) until Admin unlocks
+        $this->actingAs($eveningLead, 'sanctum')
+            ->postJson("/api/production/{$prod->id}/activity/{$wrongVimeoAct->id}/undo", [
+                'reason' => 'رابط Vimeo خاطئ',
+            ])
+            ->assertStatus(423);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/shifts/{$eveningLead->assigned_shift_id}/unlock", [
+                'operational_date' => '2026-12-15',
+            ])
+            ->assertOk();
 
         $this->actingAs($eveningLead, 'sanctum')
             ->postJson("/api/production/{$prod->id}/activity/{$wrongVimeoAct->id}/undo", [

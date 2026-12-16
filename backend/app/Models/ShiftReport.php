@@ -28,6 +28,8 @@ class ShiftReport extends Model
         'include_pending',
         'status',
         'shared_via_whatsapp_at',
+        'unlocked_at',
+        'unlocked_by_user_id',
     ];
 
     protected function casts(): array
@@ -45,6 +47,7 @@ class ShiftReport extends Model
             'completion_percentage' => 'float',
             'include_pending' => 'boolean',
             'shared_via_whatsapp_at' => 'datetime',
+            'unlocked_at' => 'datetime',
         ];
     }
 
@@ -56,5 +59,10 @@ class ShiftReport extends Model
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class);
+    }
+
+    public function unlockedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'unlocked_by_user_id');
     }
 }

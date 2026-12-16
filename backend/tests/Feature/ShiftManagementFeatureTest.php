@@ -160,7 +160,22 @@ class ShiftManagementFeatureTest extends TestCase
         $this->assertStringContainsString('تم متابعة جميع المحاضرات بنجاح دون أعطال.', $content);
         $this->assertStringStartsWith('https://wa.me/?text=', $whatsappUrl);
 
-        // Mutate checklist afterwards — saved report must remain completely immutable!
+        // Shift is locked after saving report -> Team Leader cannot mutate checklist afterwards (423)
+        $this->actingAs($eveningLead)
+            ->postJson("/api/tasks/{$tasks[2]->id}/toggle", [
+                'is_completed' => true,
+                'completion_date' => '2026-12-14',
+            ])
+            ->assertStatus(423);
+
+        // Even if Admin unlocks the shift and checklist is mutated afterwards, saved report remains completely immutable!
+        $admin = User::where('username', 'admin')->firstOrFail();
+        $this->actingAs($admin)
+            ->postJson("/api/admin/shifts/{$eveningLead->assigned_shift_id}/unlock", [
+                'operational_date' => '2026-12-14',
+            ])
+            ->assertOk();
+
         $this->actingAs($eveningLead)
             ->postJson("/api/tasks/{$tasks[2]->id}/toggle", [
                 'is_completed' => true,

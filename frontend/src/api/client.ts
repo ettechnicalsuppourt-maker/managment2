@@ -18,6 +18,7 @@ import type {
   ShiftActivityItem,
   ShiftActivityStatus,
   ShiftHandoverRecord,
+  ShiftLockState,
   ShiftReport,
   ShiftSummary,
   User,
@@ -179,7 +180,13 @@ export const api = {
     involved_employees?: string[];
     channel: 'saved' | 'whatsapp';
   }) =>
-    request<{ message: string; report: ShiftReport; whatsapp_url: string }>('/reports', {
+    request<{
+      message: string;
+      report: ShiftReport;
+      whatsapp_url: string;
+      handover?: ShiftHandoverRecord | null;
+      shift_lock?: ShiftLockState;
+    }>('/reports', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -332,6 +339,7 @@ export const api = {
   claimProductionLectures: (payload: {
     production_ids: number[];
     shift_id?: number;
+    operational_date?: string;
     force_reassign?: boolean;
   }) =>
     request<{
@@ -350,7 +358,7 @@ export const api = {
 
   markProductionUploadedToVimeo: (
     productionId: number,
-    payload: { vimeo_url?: string; production_notes?: string; shift_id?: number }
+    payload: { vimeo_url?: string; production_notes?: string; shift_id?: number; operational_date?: string }
   ) =>
     request<{ message: string; item: LectureProductionItem }>(`/production/${productionId}/vimeo`, {
       method: 'POST',
@@ -364,6 +372,7 @@ export const api = {
       vimeo_url?: string;
       production_notes?: string;
       shift_id?: number;
+      operational_date?: string;
     }
   ) =>
     request<{ message: string; item: LectureProductionItem }>(`/production/${productionId}/status`, {
@@ -371,19 +380,29 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getProductionActivity: (productionId: number) =>
-    request<{ production_id: number; activities: ProductionActivityItem[] }>(
-      `/production/${productionId}/activity`
-    ),
+  getProductionActivity: (productionId: number, operationalDate?: string) => {
+    const suffix = operationalDate ? `?operational_date=${encodeURIComponent(operationalDate)}` : '';
+    return request<{ production_id: number; activities: ProductionActivityItem[] }>(
+      `/production/${productionId}/activity${suffix}`
+    );
+  },
 
-  undoProductionActivity: (productionId: number, activityId: number, reason?: string) =>
+  undoProductionActivity: (
+    productionId: number,
+    activityId: number,
+    reason?: string,
+    operationalDate?: string
+  ) =>
     request<{
       message: string;
       item: LectureProductionItem;
       rollback_activity_id: number;
     }>(`/production/${productionId}/activity/${activityId}/undo`, {
       method: 'POST',
-      body: JSON.stringify({ reason: reason || undefined }),
+      body: JSON.stringify({
+        reason: reason || undefined,
+        operational_date: operationalDate || undefined,
+      }),
     }),
 
   getShiftHandover: (params?: { operational_date?: string; shift_id?: number }) => {
@@ -600,6 +619,15 @@ export const api = {
     request<{ message: string }>(`/admin/shifts/${id}`, {
       method: 'DELETE',
     }),
+
+  unlockAdminShift: (shiftId: number, operationalDate: string) =>
+    request<{ message: string; unlocked_count: number; operational_date: string }>(
+      `/admin/shifts/${shiftId}/unlock`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ operational_date: operationalDate }),
+      }
+    ),
 
   // Admin: Tasks
   getAdminTasks: (params?: { shift_id?: number; is_active?: string; search?: string }) => {

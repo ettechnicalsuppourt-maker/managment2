@@ -45,6 +45,7 @@ interface MxcLectureImporterProps {
   shiftId: number;
   operationalDate: string;
   isAdmin: boolean;
+  isLocked?: boolean;
   importedLectures: ImportedLecture[];
   refreshSignal?: number;
   onLecturesChanged: (lectures: ImportedLecture[]) => void;
@@ -55,6 +56,7 @@ export function MxcLectureImporter({
   shiftId,
   operationalDate,
   isAdmin,
+  isLocked = false,
   importedLectures,
   refreshSignal = 0,
   onLecturesChanged,
@@ -112,7 +114,7 @@ export function MxcLectureImporter({
     void fetchClosureStatus();
   }, [fetchClosureStatus, refreshSignal]);
 
-  const isImportLocked = closureStatus !== null && !closureStatus.can_import;
+  const isImportLocked = isLocked || (closureStatus !== null && !closureStatus.can_import);
 
   // Clean up object URLs on unmount
   useEffect(() => {
@@ -1138,7 +1140,7 @@ export function MxcLectureImporter({
                 المحاضرات المؤكدة والمضافة لتقرير الشيفت الليلي ({importedLectures.length})
               </h3>
               <div className="flex items-center gap-2">
-                {unsubmittedLectures.length > 0 ? (
+                {unsubmittedLectures.length > 0 && !isLocked ? (
                   <button
                     type="button"
                     disabled={submittingQueue}
@@ -1197,19 +1199,21 @@ export function MxcLectureImporter({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={deletingLectureId === lecture.id}
-                    onClick={() => void handleDeleteImportedLecture(lecture.id)}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                    title="حذف المحاضرة"
-                  >
-                    {deletingLectureId === lecture.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
-                    )}
-                  </button>
+                  {!isLocked && (
+                    <button
+                      type="button"
+                      disabled={deletingLectureId === lecture.id}
+                      onClick={() => void handleDeleteImportedLecture(lecture.id)}
+                      className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                      title="حذف المحاضرة"
+                    >
+                      {deletingLectureId === lecture.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

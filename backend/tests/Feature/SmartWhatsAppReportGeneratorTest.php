@@ -136,10 +136,10 @@ class SmartWhatsAppReportGeneratorTest extends TestCase
         $this->assertStringContainsString('*محاضرات Zoom:*', $eveningText);
         $this->assertStringContainsString('ZOOM (0) 👉 CMRP 81 - Lecture 7', $eveningText);
 
-        // Employee edits the report text before saving; underlying activities remain untouched
+        // Employee edits the report text before saving on a fresh operational day; underlying activities remain untouched
         $customEditedText = ShiftReportGeneratorService::RELIGIOUS_INTRO."\n\nتعديل يدوي نهائي قبل الإرسال على WhatsApp";
         $editedReportRes = $this->actingAs($eveningLead, 'sanctum')->postJson('/api/reports', [
-            'report_date' => '2026-12-15',
+            'report_date' => '2026-12-16',
             'include_pending' => false,
             'custom_report_content' => $customEditedText,
             'channel' => 'whatsapp',

@@ -26,6 +26,7 @@ import type {
 interface ZoomLinksManagerProps {
   operationalDate: string;
   refreshSignal?: number;
+  isLocked?: boolean;
   onZoomChanged?: () => void;
 }
 
@@ -86,6 +87,7 @@ function normalizeTimeKey(time: string): string {
 export function ZoomLinksManager({
   operationalDate,
   refreshSignal = 0,
+  isLocked = false,
   onZoomChanged,
 }: ZoomLinksManagerProps) {
   const { toast } = useToast();
@@ -319,8 +321,10 @@ export function ZoomLinksManager({
     }
   };
 
+  const canManage = Boolean(data?.can_manage) && !isLocked;
+
   // For read-only shifts (Evening/Morning), hide section if there are zero lectures for this date
-  if (!loading && data && !data.can_manage && data.lectures.length === 0) {
+  if (!loading && data && !canManage && data.lectures.length === 0) {
     return null;
   }
 
@@ -337,7 +341,7 @@ export function ZoomLinksManager({
               إدارة روابط Zoom – Zoom Links Management
             </h2>
             <p className="text-xs text-sky-200">
-              {data?.can_manage
+              {canManage
                 ? 'تعيين رومات Zoom (0 – 11) ومنع تعارض الأوقات تلقائياً مع إدراجها في تقرير الشيفت الليلي'
                 : 'عرض روابط ورومات Zoom المعينة لمحاضرات اليوم (للقراءة فقط)'}
             </p>
@@ -588,7 +592,7 @@ export function ZoomLinksManager({
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {data.can_manage && (
+                          {canManage && (
                             <>
                               <button
                                 type="button"

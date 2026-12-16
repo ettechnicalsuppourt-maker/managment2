@@ -186,6 +186,21 @@ export interface HandoverSummary {
   zoom_created_count?: number;
   zoom_sent_count?: number;
   zoom_not_sent_count?: number;
+  shift_report_id?: number;
+  target_shift_id?: number | null;
+  target_shift_code?: string | null;
+  target_shift_name?: string | null;
+  completed_tasks_count?: number;
+  total_tasks_count?: number;
+  completion_percentage?: number;
+  completed_task_titles?: string[];
+  pending_task_titles?: string[];
+  shift_activities?: ShiftActivityItem[];
+  worked_on_lectures?: ProductionReportItem[];
+  uploaded_to_vimeo_lectures?: ProductionReportItem[];
+  involved_employees?: string[];
+  report_content?: string;
+  auto_sent_on_report_save?: boolean;
   unfinished_items: Array<{
     production_id: number;
     lecture_id: number;
@@ -488,10 +503,23 @@ export interface ZoomReportData {
   }>;
 }
 
+export interface ShiftLockState {
+  is_locked: boolean;
+  locked_at: string | null;
+  locked_by_name: string | null;
+  report_id: number | null;
+  report_content: string | null;
+  report_status: 'saved' | 'shared_whatsapp' | null;
+  whatsapp_url: string | null;
+  handed_over_to_shift_name: string | null;
+}
+
 export interface DashboardResponse {
   operational_date: string;
   formatted_date: string;
   shift: ShiftSummary | null;
+  shift_lock?: ShiftLockState;
+  incoming_handover?: ShiftHandoverRecord | null;
   summary: DashboardSummary;
   tasks: ChecklistTask[];
   imported_lectures?: ImportedLecture[];

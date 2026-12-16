@@ -10,6 +10,8 @@ use App\Models\ShiftActivity;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
+use App\Services\ShiftLockService;
+use App\Services\ShiftReportGeneratorService;
 use App\Services\Zoom\ZoomAssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +21,9 @@ class DashboardController extends Controller
     public function __construct(
         private readonly OperationalDateService $operationalDateService,
         private readonly LectureProductionService $productionService,
-        private readonly ZoomAssignmentService $zoomService
+        private readonly ZoomAssignmentService $zoomService,
+        private readonly ShiftLockService $shiftLockService,
+        private readonly ShiftReportGeneratorService $reportGenerator
     ) {}
 
     public function show(Request $request): JsonResponse
@@ -121,6 +125,10 @@ class DashboardController extends Controller
             ->values()
             ->all();
 
+        $lockReport = $this->shiftLockService->getActiveLock($shift, $operationalDate);
+        $nextShift = $this->shiftLockService->resolveNextShift($shift);
+        $incomingHandover = $this->shiftLockService->getIncomingHandoverForShift($shift, $operationalDate);
+
         return response()->json([
             'operational_date' => $operationalDate,
             'formatted_date' => $this->operationalDateService->formatArabicDate($operationalDate),
@@ -135,6 +143,17 @@ class DashboardController extends Controller
                 'description' => $shift->description,
                 'is_overnight' => $shift->is_overnight,
             ],
+            'shift_lock' => [
+                'is_locked' => $lockReport !== null,
+                'locked_at' => $lockReport?->created_at?->toIso8601String(),
+                'locked_by_name' => $lockReport?->user?->name,
+                'report_id' => $lockReport?->id,
+                'report_content' => $lockReport?->report_content,
+                'report_status' => $lockReport?->status,
+                'whatsapp_url' => $lockReport ? $this->reportGenerator->buildWhatsAppUrl($lockReport->report_content) : null,
+                'handed_over_to_shift_name' => $nextShift?->name,
+            ],
+            'incoming_handover' => $this->productionService->serializeHandover($incomingHandover),
             'summary' => [
                 'total_tasks' => $totalTasks,
                 'completed_tasks' => $completedCount,

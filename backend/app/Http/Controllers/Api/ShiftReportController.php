@@ -8,13 +8,16 @@ use App\Models\Lecture;
 use App\Models\LectureProductionActivity;
 use App\Models\Shift;
 use App\Models\ShiftActivity;
+use App\Models\ShiftHandover;
 use App\Models\ShiftReport;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
+use App\Services\ShiftLockService;
 use App\Services\ShiftReportGeneratorService;
 use App\Services\Zoom\ZoomAssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ShiftReportController extends Controller
 {
@@ -22,7 +25,8 @@ class ShiftReportController extends Controller
         private readonly OperationalDateService $operationalDateService,
         private readonly ShiftReportGeneratorService $reportGenerator,
         private readonly LectureProductionService $productionService,
-        private readonly ZoomAssignmentService $zoomService
+        private readonly ZoomAssignmentService $zoomService,
+        private readonly ShiftLockService $shiftLockService
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -96,6 +100,10 @@ class ShiftReportController extends Controller
 
         $reportDate = $validated['report_date']
             ?? $this->operationalDateService->resolveForShift($shift);
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $reportDate)) {
+            return $lockError;
+        }
 
         $includePending = (bool) ($validated['include_pending'] ?? false);
         $additionalNotes = isset($validated['additional_notes'])
@@ -203,44 +211,124 @@ class ShiftReportController extends Controller
             );
 
         $isWhatsApp = $channel === 'whatsapp';
+        $nextShift = $this->shiftLockService->resolveNextShift($shift);
 
-        $report = ShiftReport::create([
-            'user_id' => $user->id,
-            'shift_id' => $shift->id,
-            'report_date' => $reportDate,
-            'completed_tasks' => $completedTasks,
-            'pending_tasks' => $pendingTasks,
-            'imported_lectures' => $importedLectures,
-            'shift_activities' => $shiftActivities,
-            'involved_employees' => array_values(array_unique(array_merge([$user->name], $involvedEmployees))),
-            'completed_count' => $completedCount,
-            'total_tasks_count' => $totalCount,
-            'imported_lectures_count' => count($importedLectures),
-            'additional_notes' => $additionalNotes !== '' ? $additionalNotes : null,
-            'report_content' => $reportContent,
-            'completion_percentage' => $percentage,
-            'include_pending' => $includePending,
-            'status' => $isWhatsApp ? ShiftReport::STATUS_SHARED_WHATSAPP : ShiftReport::STATUS_SAVED,
-            'shared_via_whatsapp_at' => $isWhatsApp ? now() : null,
-        ]);
+        [$report, $handover] = DB::transaction(function () use (
+            $user,
+            $shift,
+            $nextShift,
+            $reportDate,
+            $completedTasks,
+            $pendingTasks,
+            $importedLectures,
+            $shiftActivities,
+            $involvedEmployees,
+            $completedCount,
+            $totalCount,
+            $additionalNotes,
+            $reportContent,
+            $percentage,
+            $includePending,
+            $isWhatsApp,
+            $productionReportData
+        ) {
+            $report = ShiftReport::create([
+                'user_id' => $user->id,
+                'shift_id' => $shift->id,
+                'report_date' => $reportDate,
+                'completed_tasks' => $completedTasks,
+                'pending_tasks' => $pendingTasks,
+                'imported_lectures' => $importedLectures,
+                'shift_activities' => $shiftActivities,
+                'involved_employees' => array_values(array_unique(array_merge([$user->name], $involvedEmployees))),
+                'completed_count' => $completedCount,
+                'total_tasks_count' => $totalCount,
+                'imported_lectures_count' => count($importedLectures),
+                'additional_notes' => $additionalNotes !== '' ? $additionalNotes : null,
+                'report_content' => $reportContent,
+                'completion_percentage' => $percentage,
+                'include_pending' => $includePending,
+                'status' => $isWhatsApp ? ShiftReport::STATUS_SHARED_WHATSAPP : ShiftReport::STATUS_SAVED,
+                'shared_via_whatsapp_at' => $isWhatsApp ? now() : null,
+            ]);
 
-        // Mark reported Vimeo upload activity IDs so they are never reported again in subsequent shift reports
-        $reportableActivityIds = $productionReportData['reportable_activity_ids'] ?? [];
-        if (count($reportableActivityIds) > 0) {
-            LectureProductionActivity::whereIn('id', $reportableActivityIds)
-                ->whereNull('reported_in_shift_report_id')
-                ->update([
-                    'reported_at' => now(),
-                    'reported_in_shift_report_id' => $report->id,
-                ]);
-        }
+            // Mark reported Vimeo upload activity IDs so they are never reported again in subsequent shift reports
+            $reportableActivityIds = $productionReportData['reportable_activity_ids'] ?? [];
+            if (count($reportableActivityIds) > 0) {
+                LectureProductionActivity::whereIn('id', $reportableActivityIds)
+                    ->whereNull('reported_in_shift_report_id')
+                    ->update([
+                        'reported_at' => now(),
+                        'reported_in_shift_report_id' => $report->id,
+                    ]);
+            }
+
+            // Automatically transmit the shift's updates & handover snapshot to the next shift
+            $baseSummary = $this->productionService->buildHandoverSummary($reportDate);
+            $handoverSnapshot = array_merge($baseSummary, [
+                'shift_report_id' => $report->id,
+                'target_shift_id' => $nextShift?->id,
+                'target_shift_code' => $nextShift?->code,
+                'target_shift_name' => $nextShift?->name,
+                'completed_tasks_count' => $completedCount,
+                'total_tasks_count' => $totalCount,
+                'completion_percentage' => $percentage,
+                'completed_task_titles' => array_values(array_map(fn (array $t) => (string) ($t['title'] ?? ''), $completedTasks)),
+                'pending_task_titles' => array_values(array_map(fn (array $t) => (string) ($t['title'] ?? ''), $pendingTasks)),
+                'shift_activities' => $shiftActivities,
+                'worked_on_lectures' => $productionReportData['worked_on'] ?? [],
+                'uploaded_to_vimeo_lectures' => $productionReportData['uploaded_to_vimeo']
+                    ?? $productionReportData['completed_uploads']
+                    ?? [],
+                'involved_employees' => $report->involved_employees,
+                'report_content' => $reportContent,
+                'auto_sent_on_report_save' => true,
+            ]);
+
+            $existingManualHandoverNotes = ShiftHandover::where('shift_id', $shift->id)
+                ->whereDate('operational_date', $reportDate)
+                ->whereNotNull('notes')
+                ->where('notes', '!=', '')
+                ->orderByDesc('id')
+                ->value('notes');
+
+            $resolvedHandoverNotes = ($additionalNotes !== null && $additionalNotes !== '')
+                ? $additionalNotes
+                : ($existingManualHandoverNotes
+                    ?: "تسليم تلقائي بعد حفظ تقرير {$shift->name} ({$completedCount}/{$totalCount} مهمة مكتملة).");
+
+            $handover = ShiftHandover::create([
+                'shift_id' => $shift->id,
+                'user_id' => $user->id,
+                'operational_date' => $reportDate,
+                'summary_snapshot' => $handoverSnapshot,
+                'notes' => $resolvedHandoverNotes,
+                'handed_over_at' => now(),
+            ]);
+
+            return [$report, $handover];
+        });
 
         $report->load(['shift', 'user']);
+        $handover->load(['shift:id,name,code', 'user:id,name']);
+        $whatsappUrl = $this->reportGenerator->buildWhatsAppUrl($report->report_content);
+        $nextShiftLabel = $nextShift ? " إلى {$nextShift->name}" : '';
 
         return response()->json([
-            'message' => 'تم حفظ التقرير بنجاح.',
+            'message' => "تم حفظ التقرير وإغلاق الشيفت بنجاح، وتم إرسال كافة التعديلات والتسليم تلقائياً{$nextShiftLabel}.",
             'report' => $this->serializeReport($report),
-            'whatsapp_url' => $this->reportGenerator->buildWhatsAppUrl($report->report_content),
+            'whatsapp_url' => $whatsappUrl,
+            'handover' => $this->productionService->serializeHandover($handover),
+            'shift_lock' => [
+                'is_locked' => true,
+                'locked_at' => $report->created_at?->toIso8601String(),
+                'locked_by_name' => $user->name,
+                'report_id' => $report->id,
+                'report_content' => $report->report_content,
+                'report_status' => $report->status,
+                'whatsapp_url' => $whatsappUrl,
+                'handed_over_to_shift_name' => $nextShift?->name,
+            ],
         ], 201);
     }
 

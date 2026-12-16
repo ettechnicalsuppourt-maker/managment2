@@ -98,6 +98,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::post('/shifts', [AdminShiftController::class, 'store']);
         Route::put('/shifts/{shift}', [AdminShiftController::class, 'update']);
         Route::delete('/shifts/{shift}', [AdminShiftController::class, 'destroy']);
+        Route::post('/shifts/{shift}/unlock', [AdminShiftController::class, 'unlock']);
 
         // Task Management
         Route::get('/tasks', [AdminTaskController::class, 'index']);

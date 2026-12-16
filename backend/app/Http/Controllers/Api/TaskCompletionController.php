@@ -6,13 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Models\DailyTaskCompletion;
 use App\Models\Task;
 use App\Services\OperationalDateService;
+use App\Services\ShiftLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class TaskCompletionController extends Controller
 {
     public function __construct(
-        private readonly OperationalDateService $operationalDateService
+        private readonly OperationalDateService $operationalDateService,
+        private readonly ShiftLockService $shiftLockService
     ) {}
 
     public function toggle(Request $request, Task $task): JsonResponse
@@ -40,6 +42,10 @@ class TaskCompletionController extends Controller
         $shift = $task->shift;
         $completionDate = $validated['completion_date']
             ?? $this->operationalDateService->resolveForShift($shift);
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $completionDate)) {
+            return $lockError;
+        }
 
         $isCompleted = (bool) $validated['is_completed'];
 
@@ -99,6 +105,10 @@ class TaskCompletionController extends Controller
         $shift = $task->shift;
         $completionDate = $validated['completion_date']
             ?? $this->operationalDateService->resolveForShift($shift);
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $completionDate)) {
+            return $lockError;
+        }
 
         $completion = DailyTaskCompletion::where('task_id', $task->id)
             ->where('user_id', $user->id)

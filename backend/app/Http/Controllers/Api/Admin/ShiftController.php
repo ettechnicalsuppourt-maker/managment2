@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Shift;
+use App\Services\OperationalDateService;
+use App\Services\ShiftLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -133,6 +135,28 @@ class ShiftController extends Controller
 
         return response()->json([
             'message' => 'تم حذف الشيفت بنجاح.',
+        ]);
+    }
+
+    public function unlock(
+        Request $request,
+        Shift $shift,
+        ShiftLockService $shiftLockService,
+        OperationalDateService $operationalDateService
+    ): JsonResponse {
+        $validated = $request->validate([
+            'operational_date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $date = $validated['operational_date'] ?? $operationalDateService->resolveForShift($shift);
+        $count = $shiftLockService->unlockShift($shift->id, $date, $request->user());
+
+        return response()->json([
+            'message' => $count > 0
+                ? "تم إعادة فتح {$shift->name} لتاريخ {$date} بنجاح."
+                : "الشيفت مفتوح بالفعل لتاريخ {$date}.",
+            'unlocked_count' => $count,
+            'operational_date' => $date,
         ]);
     }
 }

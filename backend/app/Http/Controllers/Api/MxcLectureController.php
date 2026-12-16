@@ -11,6 +11,7 @@ use App\Services\Mxc\MxcVisionExtractionService;
 use App\Services\OperationalDateService;
 use App\Services\Production\DailyClosureService;
 use App\Services\Production\LectureProductionService;
+use App\Services\ShiftLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,8 @@ class MxcLectureController extends Controller
         private readonly MxcVisionExtractionService $visionExtractor,
         private readonly MxcLecturePostProcessor $postProcessor,
         private readonly LectureProductionService $productionService,
-        private readonly DailyClosureService $dailyClosureService
+        private readonly DailyClosureService $dailyClosureService,
+        private readonly ShiftLockService $shiftLockService
     ) {}
 
     /**
@@ -114,6 +116,10 @@ class MxcLectureController extends Controller
         $user = $request->user();
         $operationalDate = $validated['operational_date']
             ?? $this->operationalDateService->resolveForShift($shift);
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $operationalDate)) {
+            return $lockError;
+        }
 
         // Strict Daily Lecture Closure Gate: block uploading/extracting new screenshots
         // until 100% of previous operational day's lectures are explicitly completed.
@@ -307,6 +313,10 @@ class MxcLectureController extends Controller
         $user = $request->user();
         $operationalDate = $validated['operational_date'];
 
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $operationalDate)) {
+            return $lockError;
+        }
+
         // Strict Daily Lecture Closure Gate: block confirming/importing new lectures
         // until 100% of previous operational day's lectures are explicitly completed.
         $closure = $this->dailyClosureService->evaluateForImport($operationalDate);
@@ -463,6 +473,10 @@ class MxcLectureController extends Controller
             return response()->json([
                 'message' => 'غير مصرح لك بحذف هذه المحاضرة.',
             ], 403);
+        }
+
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $lecture->shift_id, $lecture->operational_date?->format('Y-m-d'))) {
+            return $lockError;
         }
 
         $lecture->delete();

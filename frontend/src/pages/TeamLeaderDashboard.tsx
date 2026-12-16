@@ -10,6 +10,7 @@ import {
   FileText,
   ListTodo,
   Loader2,
+  Lock,
   MessageCircle,
   MessageSquarePlus,
   Moon,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Save,
   Sparkles,
+  Unlock,
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
@@ -31,6 +33,7 @@ import {
   buildLiveArabicReport,
   cn,
   copyTextToClipboard,
+  formatArabicDateTime,
   formatArabicTime,
 } from '../lib/utils';
 import type { ChecklistTask, DashboardResponse, ShiftSummary } from '../types';
@@ -63,6 +66,7 @@ export function TeamLeaderDashboard() {
   const [reportSubmitting, setReportSubmitting] = useState<'copy' | 'whatsapp' | 'save' | null>(
     null
   );
+  const [unlockingShift, setUnlockingShift] = useState(false);
   const [productionRefreshKey, setProductionRefreshKey] = useState(0);
 
   // Load shifts list if Admin is previewing checklist
@@ -112,7 +116,9 @@ export function TeamLeaderDashboard() {
   };
 
   const handleToggleTask = async (task: ChecklistTask) => {
-    if (!dashboard || togglingTaskIds[task.id]) return;
+    if (!dashboard || togglingTaskIds[task.id] || (!isAdmin && dashboard.shift_lock?.is_locked)) {
+      return;
+    }
 
     const nextCompleted = !task.is_completed;
     setTogglingTaskIds((prev) => ({ ...prev, [task.id]: true }));
@@ -177,7 +183,7 @@ export function TeamLeaderDashboard() {
   };
 
   const handleSaveTaskNote = async (task: ChecklistTask) => {
-    if (!dashboard) return;
+    if (!dashboard || (!isAdmin && dashboard.shift_lock?.is_locked)) return;
     setSavingNoteId(task.id);
     try {
       const noteValue = noteDrafts[task.id] ?? '';
@@ -229,9 +235,33 @@ export function TeamLeaderDashboard() {
     });
   }, [dashboard, user, includePending, additionalNotes, involvedEmployeesList]);
 
-  const effectiveReportText = editedReportText !== null ? editedReportText : liveReportText;
+  const shiftLock = dashboard?.shift_lock;
+  const isShiftLockedForUser = !isAdmin && Boolean(shiftLock?.is_locked);
+
+  const effectiveReportText =
+    isShiftLockedForUser && shiftLock?.report_content
+      ? shiftLock.report_content
+      : editedReportText !== null
+      ? editedReportText
+      : liveReportText;
+
+  const handleUnlockShift = async () => {
+    if (!dashboard?.shift || !isAdmin) return;
+    setUnlockingShift(true);
+    try {
+      const res = await api.unlockAdminShift(dashboard.shift.id, dashboard.operational_date);
+      toast(res.message, 'success');
+      setProductionRefreshKey((k) => k + 1);
+      await fetchDashboard({ date: dashboard.operational_date, shift_id: selectedShiftId });
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'تعذر إعادة فتح الشيفت.', 'error');
+    } finally {
+      setUnlockingShift(false);
+    }
+  };
 
   const handleRegenerateReport = () => {
+    if (isShiftLockedForUser) return;
     setEditedReportText(null);
     setIsEditingReport(false);
     toast('تم إعادة توليد التقرير تلقائياً من أحدث المهام والإنجازات.', 'info');
@@ -239,6 +269,17 @@ export function TeamLeaderDashboard() {
 
   const handleCopyReport = async () => {
     if (!dashboard?.shift) return;
+    if (isShiftLockedForUser && shiftLock?.report_content) {
+      const copied = await copyTextToClipboard(shiftLock.report_content);
+      toast(
+        copied
+          ? 'تم نسخ التقرير المحفوظ بنجاح إلى الحافظة.'
+          : 'تعذر النسخ التلقائي للحافظة، يمكنك نسخ النص يدوياً.',
+        copied ? 'success' : 'info'
+      );
+      return;
+    }
+
     setReportSubmitting('copy');
     try {
       const res = await api.createReport({
@@ -251,10 +292,13 @@ export function TeamLeaderDashboard() {
         channel: 'saved',
       });
       const copied = await copyTextToClipboard(res.report.report_content);
+      setIsEditingReport(false);
+      setEditedReportText(null);
       setDashboard((prev) =>
         prev
           ? {
               ...prev,
+              shift_lock: res.shift_lock ?? prev.shift_lock,
               summary: {
                 ...prev.summary,
                 reports_generated_today: (prev.summary.reports_generated_today ?? 0) + 1,
@@ -262,11 +306,13 @@ export function TeamLeaderDashboard() {
             }
           : prev
       );
-      if (copied) {
-        toast('تم حفظ التقرير في السجل ونسخه بنجاح إلى الحافظة.', 'success');
-      } else {
-        toast('تم حفظ التقرير بنجاح، ولكن تعذر النسخ التلقائي للحافظة.', 'info');
-      }
+      setProductionRefreshKey((k) => k + 1);
+      toast(
+        copied
+          ? `${res.message} وتم نسخ التقرير إلى الحافظة.`
+          : `${res.message} (تعذر النسخ التلقائي للحافظة).`,
+        copied ? 'success' : 'info'
+      );
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'تعذر إنشاء التقرير.', 'error');
     } finally {
@@ -276,6 +322,38 @@ export function TeamLeaderDashboard() {
 
   const handleSendWhatsApp = async () => {
     if (!dashboard?.shift) return;
+    if (isShiftLockedForUser && shiftLock?.report_content) {
+      setReportSubmitting('whatsapp');
+      try {
+        let targetUrl = shiftLock.whatsapp_url || '';
+        if (shiftLock.report_id && shiftLock.report_status !== 'shared_whatsapp') {
+          const sharedRes = await api.markReportShared(shiftLock.report_id);
+          targetUrl = sharedRes.whatsapp_url || targetUrl;
+          setDashboard((prev) =>
+            prev && prev.shift_lock
+              ? {
+                  ...prev,
+                  shift_lock: { ...prev.shift_lock, report_status: 'shared_whatsapp' },
+                }
+              : prev
+          );
+        }
+        if (targetUrl.length > 4000 || !targetUrl) {
+          await copyTextToClipboard(shiftLock.report_content);
+          toast('تم نسخ التقرير المحفوظ للحافظة (يمكنك لصقه مباشرة في WhatsApp).', 'success');
+          window.open('https://wa.me/', '_blank', 'noopener,noreferrer');
+        } else {
+          toast('جاري فتح WhatsApp لإرسال التقرير المحفوظ.', 'success');
+          window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        }
+      } catch (err) {
+        toast(err instanceof ApiError ? err.message : 'تعذر فتح WhatsApp.', 'error');
+      } finally {
+        setReportSubmitting(null);
+      }
+      return;
+    }
+
     setReportSubmitting('whatsapp');
     try {
       // Business rule #8: Save report to database BEFORE opening WhatsApp
@@ -288,10 +366,13 @@ export function TeamLeaderDashboard() {
         involved_employees: involvedEmployeesList,
         channel: 'whatsapp',
       });
+      setIsEditingReport(false);
+      setEditedReportText(null);
       setDashboard((prev) =>
         prev
           ? {
               ...prev,
+              shift_lock: res.shift_lock ?? prev.shift_lock,
               summary: {
                 ...prev.summary,
                 reports_generated_today: (prev.summary.reports_generated_today ?? 0) + 1,
@@ -299,15 +380,16 @@ export function TeamLeaderDashboard() {
             }
           : prev
       );
+      setProductionRefreshKey((k) => k + 1);
       if (res.whatsapp_url.length > 4000) {
         await copyTextToClipboard(res.report.report_content);
         toast(
-          'تم حفظ التقرير ونسخ النص الكامل للحافظة لأن التقرير طويل (يمكنك لصقه مباشرة في WhatsApp دون اقتطاع).',
+          `${res.message} وتم نسخ النص الكامل للحافظة (يمكنك لصقه مباشرة في WhatsApp).`,
           'success'
         );
         window.open('https://wa.me/', '_blank', 'noopener,noreferrer');
       } else {
-        toast('تم حفظ التقرير بنجاح وجاري فتح WhatsApp لاختيار المستلم أو الجروب.', 'success');
+        toast(`${res.message} وجاري فتح WhatsApp.`, 'success');
         window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
@@ -318,10 +400,10 @@ export function TeamLeaderDashboard() {
   };
 
   const handleSaveOnly = async () => {
-    if (!dashboard?.shift) return;
+    if (!dashboard?.shift || isShiftLockedForUser) return;
     setReportSubmitting('save');
     try {
-      await api.createReport({
+      const res = await api.createReport({
         shift_id: isAdmin ? dashboard.shift.id : undefined,
         report_date: dashboard.operational_date,
         include_pending: includePending,
@@ -330,10 +412,13 @@ export function TeamLeaderDashboard() {
         involved_employees: involvedEmployeesList,
         channel: 'saved',
       });
+      setIsEditingReport(false);
+      setEditedReportText(null);
       setDashboard((prev) =>
         prev
           ? {
               ...prev,
+              shift_lock: res.shift_lock ?? prev.shift_lock,
               summary: {
                 ...prev.summary,
                 reports_generated_today: (prev.summary.reports_generated_today ?? 0) + 1,
@@ -341,7 +426,8 @@ export function TeamLeaderDashboard() {
             }
           : prev
       );
-      toast('تم حفظ نسخة ثابتة من التقرير في سجل التقارير.', 'success');
+      setProductionRefreshKey((k) => k + 1);
+      toast(res.message, 'success');
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'تعذر حفظ التقرير.', 'error');
     } finally {
@@ -391,7 +477,6 @@ export function TeamLeaderDashboard() {
   const { shift, summary, tasks } = dashboard;
   const isNightShift = shift.is_overnight || shift.code === 'night';
   const isEveningShift = shift.code === 'evening';
-  const isMorningShift = shift.code === 'morning';
   const importedLectures = dashboard.imported_lectures ?? [];
 
   return (
@@ -529,10 +614,53 @@ export function TeamLeaderDashboard() {
         </div>
       </div>
 
-      {/* Morning Shift: Previous Overnight Operational Handover Review */}
-      {isMorningShift && (
-        <MorningHandoverReviewCard operationalDate={dashboard.operational_date} />
+      {/* Shift Locked Banner (shown after shift report is saved) */}
+      {shiftLock?.is_locked && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-300 bg-red-50 px-5 py-4 text-red-950 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-extrabold text-red-900">
+                تم إغلاق الشيفت بعد حفظ التقرير – Shift Locked (للقراءة فقط)
+              </h2>
+              <p className="mt-0.5 text-xs leading-5 text-red-800">
+                تم حفظ التقرير
+                {shiftLock.locked_by_name ? ` بواسطة ${shiftLock.locked_by_name}` : ''}
+                {shiftLock.locked_at ? ` (${formatArabicDateTime(shiftLock.locked_at)})` : ''}
+                ، وتم إرسال كافة التعديلات والتسليم تلقائياً
+                {shiftLock.handed_over_to_shift_name
+                  ? ` إلى ${shiftLock.handed_over_to_shift_name}`
+                  : ' للشيفت التالي'}
+                .{' '}
+                {isAdmin
+                  ? 'يمكنك كمدير نظام إعادة فتح الشيفت عند الضرورة.'
+                  : 'لا يمكن إجراء أي تعديلات على هذا الشيفت لهذا اليوم.'}
+              </p>
+            </div>
+          </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={unlockingShift}
+              onClick={() => void handleUnlockShift()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-red-800 disabled:opacity-60"
+            >
+              {unlockingShift ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Unlock className="h-4 w-4" />
+              )}
+              <span>إعادة فتح الشيفت للتعديل (Admin)</span>
+            </button>
+          )}
+        </div>
       )}
+
+      {/* Incoming Handover from Previous Shift (shown automatically for ALL shifts) */}
+      <MorningHandoverReviewCard handover={dashboard.incoming_handover} />
 
       {/* Night Shift MXC Screenshot-Based Lecture Import */}
       {isNightShift && (
@@ -540,6 +668,7 @@ export function TeamLeaderDashboard() {
           shiftId={shift.id}
           operationalDate={dashboard.operational_date}
           isAdmin={isAdmin}
+          isLocked={isShiftLockedForUser}
           importedLectures={importedLectures}
           refreshSignal={productionRefreshKey}
           onLecturesChanged={(nextLectures) => {
@@ -567,6 +696,7 @@ export function TeamLeaderDashboard() {
       <ZoomLinksManager
         operationalDate={dashboard.operational_date}
         refreshSignal={productionRefreshKey}
+        isLocked={isShiftLockedForUser}
         onZoomChanged={() => {
           void fetchDashboard({ date: dashboard.operational_date, shift_id: selectedShiftId });
         }}
@@ -580,6 +710,7 @@ export function TeamLeaderDashboard() {
           isNightShift={isNightShift}
           operationalDate={dashboard.operational_date}
           isAdmin={isAdmin}
+          isLocked={isShiftLockedForUser}
           refreshSignal={productionRefreshKey}
           onQueueMutated={() => {
             setProductionRefreshKey((k) => k + 1);
@@ -631,14 +762,14 @@ export function TeamLeaderDashboard() {
                         type="button"
                         role="checkbox"
                         aria-checked={task.is_completed}
-                        disabled={isBusy}
+                        disabled={isBusy || isShiftLockedForUser}
                         onClick={() => void handleToggleTask(task)}
                         className={cn(
                           'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 transition',
                           task.is_completed
                             ? 'border-emerald-600 bg-emerald-600 text-white'
                             : 'border-slate-300 bg-white text-transparent hover:border-navy-700',
-                          isBusy && 'opacity-60'
+                          (isBusy || isShiftLockedForUser) && 'cursor-not-allowed opacity-60'
                         )}
                         aria-label={`تحديد المهمة رقم ${idx + 1}`}
                       >
@@ -650,8 +781,9 @@ export function TeamLeaderDashboard() {
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <button
                             type="button"
+                            disabled={isShiftLockedForUser}
                             onClick={() => void handleToggleTask(task)}
-                            className="text-right"
+                            className="text-right disabled:cursor-default"
                           >
                             <span className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded-md bg-slate-100 text-[11px] font-bold text-slate-600">
                               {idx + 1}
@@ -680,21 +812,23 @@ export function TeamLeaderDashboard() {
                               {task.is_completed ? 'مكتملة' : 'قيد التنفيذ'}
                             </span>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedNoteTaskId(isNoteOpen ? null : task.id)
-                              }
-                              className={cn(
-                                'rounded-lg p-1.5 text-xs transition',
-                                task.notes || isNoteOpen
-                                  ? 'bg-blue-50 text-navy-800'
-                                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-                              )}
-                              title="إضافة أو تعديل ملاحظة على المهمة"
-                            >
-                              <MessageSquarePlus className="h-4 w-4" />
-                            </button>
+                            {!isShiftLockedForUser && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedNoteTaskId(isNoteOpen ? null : task.id)
+                                }
+                                className={cn(
+                                  'rounded-lg p-1.5 text-xs transition',
+                                  task.notes || isNoteOpen
+                                    ? 'bg-blue-50 text-navy-800'
+                                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                                )}
+                                title="إضافة أو تعديل ملاحظة على المهمة"
+                              >
+                                <MessageSquarePlus className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -769,6 +903,7 @@ export function TeamLeaderDashboard() {
           shiftId={shift.id}
           operationalDate={dashboard.operational_date}
           isAdmin={isAdmin}
+          isLocked={isShiftLockedForUser}
           activities={dashboard.shift_activities ?? []}
           onActivitiesChanged={(nextActivities) => {
             setDashboard((prev) =>
@@ -794,92 +929,107 @@ export function TeamLeaderDashboard() {
           </div>
 
           <div className="flex flex-1 flex-col space-y-4 p-5">
-            {/* Options */}
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm select-none">
-              <span className="font-semibold text-slate-700">
-                تضمين قسم «المهام غير المكتملة» في التقرير
-              </span>
-              <input
-                type="checkbox"
-                checked={includePending}
-                onChange={(e) => setIncludePending(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
-              />
-            </label>
+            {!isShiftLockedForUser ? (
+              <>
+                {/* Options */}
+                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm select-none">
+                  <span className="font-semibold text-slate-700">
+                    تضمين قسم «المهام غير المكتملة» في التقرير
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={includePending}
+                    onChange={(e) => setIncludePending(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
+                  />
+                </label>
 
-            <div>
-              <label
-                htmlFor="additional-notes"
-                className="mb-1.5 block text-xs font-bold text-slate-700"
-              >
-                ملاحظات إضافية (Team Leader Notes)
-              </label>
-              <textarea
-                id="additional-notes"
-                rows={3}
-                value={additionalNotes}
-                onChange={(e) => setAdditionalNotes(e.target.value)}
-                placeholder="اكتب أي ملاحظات تشغيلية، أعطال تم التعامل معها، أو تسليمات للشيفت التالي..."
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800 outline-none transition focus:border-navy-700 focus:ring-2 focus:ring-navy-700/15"
-              />
-            </div>
+                <div>
+                  <label
+                    htmlFor="additional-notes"
+                    className="mb-1.5 block text-xs font-bold text-slate-700"
+                  >
+                    ملاحظات إضافية (Team Leader Notes)
+                  </label>
+                  <textarea
+                    id="additional-notes"
+                    rows={3}
+                    value={additionalNotes}
+                    onChange={(e) => setAdditionalNotes(e.target.value)}
+                    placeholder="اكتب أي ملاحظات تشغيلية، أعطال تم التعامل معها، أو تسليمات للشيفت التالي..."
+                    className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800 outline-none transition focus:border-navy-700 focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
 
-            <div>
-              <label
-                htmlFor="involved-employees"
-                className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
-              >
-                <Users className="h-3.5 w-3.5 text-navy-700" />
-                <span>فريق الشيفت المشارك (اختياري – افصل الأسماء بفاصلة)</span>
-              </label>
-              <input
-                id="involved-employees"
-                type="text"
-                value={involvedEmployeesText}
-                onChange={(e) => setInvolvedEmployeesText(e.target.value)}
-                placeholder="مثال: أحمد علي، محمد سامي"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none transition focus:border-navy-700"
-              />
-            </div>
+                <div>
+                  <label
+                    htmlFor="involved-employees"
+                    className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
+                  >
+                    <Users className="h-3.5 w-3.5 text-navy-700" />
+                    <span>فريق الشيفت المشارك (اختياري – افصل الأسماء بفاصلة)</span>
+                  </label>
+                  <input
+                    id="involved-employees"
+                    type="text"
+                    value={involvedEmployeesText}
+                    onChange={(e) => setInvolvedEmployeesText(e.target.value)}
+                    placeholder="مثال: أحمد علي، محمد سامي"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none transition focus:border-navy-700"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900">
+                <Lock className="h-4 w-4 shrink-0 text-emerald-700" />
+                <span>
+                  تم حفظ التقرير النهائي وإغلاق الشيفت وإرسال التعديلات للشيفت التالي. يمكنك نسخ التقرير المحفوظ أو إرساله عبر WhatsApp.
+                </span>
+              </div>
+            )}
 
             {/* Live & Editable Arabic Report Preview */}
             <div className="flex flex-1 flex-col">
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-navy-900">
                   <FileText className="h-3.5 w-3.5" />
-                  معاينة وتعديل التقرير الجاهز لـ WhatsApp
+                  {isShiftLockedForUser
+                    ? 'التقرير النهائي المحفوظ (مغلق)'
+                    : 'معاينة وتعديل التقرير الجاهز لـ WhatsApp'}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleRegenerateReport}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                    title="إعادة توليد التقرير تلقائياً"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    <span>توليد التقرير</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!isEditingReport && editedReportText === null) {
-                        setEditedReportText(liveReportText);
-                      }
-                      setIsEditingReport((v) => !v);
-                    }}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition',
-                      isEditingReport
-                        ? 'bg-navy-900 text-white'
-                        : 'border border-navy-200 bg-navy-50 text-navy-900 hover:bg-navy-100'
-                    )}
-                  >
-                    <Pencil className="h-3 w-3" />
-                    <span>{isEditingReport ? 'عرض المعاينة' : 'تعديل النص'}</span>
-                  </button>
-                </div>
+                {!isShiftLockedForUser && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleRegenerateReport}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                      title="إعادة توليد التقرير تلقائياً"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>توليد التقرير</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isEditingReport && editedReportText === null) {
+                          setEditedReportText(liveReportText);
+                        }
+                        setIsEditingReport((v) => !v);
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition',
+                        isEditingReport
+                          ? 'bg-navy-900 text-white'
+                          : 'border border-navy-200 bg-navy-50 text-navy-900 hover:bg-navy-100'
+                      )}
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>{isEditingReport ? 'عرض المعاينة' : 'تعديل النص'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
-              {isEditingReport ? (
+              {isEditingReport && !isShiftLockedForUser ? (
                 <textarea
                   rows={14}
                   value={effectiveReportText}
@@ -891,12 +1041,18 @@ export function TeamLeaderDashboard() {
                   {effectiveReportText}
                 </pre>
               )}
-              {editedReportText !== null && (
+              {editedReportText !== null && !isShiftLockedForUser && (
                 <p className="mt-1 text-[11px] font-semibold text-amber-700">
                   تم تعديل نص التقرير يدوياً (سيُحفظ النص المعدّل كنسخة ثابتة دون تعديل سجلات المهام).
                 </p>
               )}
             </div>
+
+            {!isShiftLockedForUser && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                تنبيه: عند حفظ التقرير سيتم إغلاق الشيفت تلقائياً (لن يمكنك تعديل أي بيانات بعد الحفظ) وإرسال كافة التعديلات للشيفت التالي.
+              </div>
+            )}
 
             {/* Action Buttons */}
             <div className="space-y-2.5 pt-1">
@@ -912,7 +1068,7 @@ export function TeamLeaderDashboard() {
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
-                  <span>نسخ التقرير</span>
+                  <span>{isShiftLockedForUser ? 'نسخ التقرير المحفوظ' : 'حفظ ونسخ التقرير'}</span>
                 </button>
 
                 <button
@@ -930,19 +1086,21 @@ export function TeamLeaderDashboard() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={reportSubmitting !== null}
-                onClick={() => void handleSaveOnly()}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
-              >
-                {reportSubmitting === 'save' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5" />
-                )}
-                <span>حفظ نسخة في سجل التقارير فقط</span>
-              </button>
+              {!isShiftLockedForUser && (
+                <button
+                  type="button"
+                  disabled={reportSubmitting !== null}
+                  onClick={() => void handleSaveOnly()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                >
+                  {reportSubmitting === 'save' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>حفظ وإغلاق الشيفت وإرسال للشيفت التالي</span>
+                </button>
+              )}
             </div>
           </div>
         </section>

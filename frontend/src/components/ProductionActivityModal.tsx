@@ -18,6 +18,8 @@ interface ProductionActivityModalProps {
   target: LectureProductionItem | null;
   activities: ProductionActivityItem[];
   loading: boolean;
+  isLocked?: boolean;
+  operationalDate?: string;
   onClose: () => void;
   onUndoCompleted: () => Promise<void>;
 }
@@ -26,6 +28,8 @@ export function ProductionActivityModal({
   target,
   activities,
   loading,
+  isLocked = false,
+  operationalDate,
   onClose,
   onUndoCompleted,
 }: ProductionActivityModalProps) {
@@ -43,7 +47,8 @@ export function ProductionActivityModal({
       const res = await api.undoProductionActivity(
         target.id,
         confirmUndoAct.id,
-        undoReason.trim() || undefined
+        undoReason.trim() || undefined,
+        operationalDate
       );
       toast(res.message, 'success');
       setConfirmUndoAct(null);
@@ -229,7 +234,7 @@ export function ProductionActivityModal({
                         {formatArabicDateTime(act.created_at)}
                       </span>
 
-                      {act.can_undo ? (
+                      {!isLocked && act.can_undo ? (
                         <button
                           type="button"
                           onClick={() => setConfirmUndoAct(act)}

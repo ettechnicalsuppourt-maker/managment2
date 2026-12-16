@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\ShiftHandover;
 use App\Services\OperationalDateService;
 use App\Services\Production\LectureProductionService;
+use App\Services\ShiftLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,8 @@ class LectureProductionController extends Controller
 {
     public function __construct(
         private readonly LectureProductionService $productionService,
-        private readonly OperationalDateService $operationalDateService
+        private readonly OperationalDateService $operationalDateService,
+        private readonly ShiftLockService $shiftLockService
     ) {}
 
     /**
@@ -195,6 +197,11 @@ class LectureProductionController extends Controller
         $user = $request->user();
         $lectures = Lecture::whereIn('id', $validated['lecture_ids'])->orderBy('id')->get();
 
+        $requestedLockDate = $this->resolveProductionLockDate($request, $shift, $lectures->first()?->operational_date?->format('Y-m-d'));
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $requestedLockDate)) {
+            return $lockError;
+        }
+
         $createdCount = 0;
         $duplicateCount = 0;
         $items = [];
@@ -243,6 +250,26 @@ class LectureProductionController extends Controller
         $user = $request->user();
         $isAdmin = $user->isAdmin();
         $forceReassign = $isAdmin && (bool) ($validated['force_reassign'] ?? false);
+
+        if (! $isAdmin) {
+            $explicitDate = $this->extractExplicitDate($request);
+            if ($explicitDate !== null) {
+                if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $explicitDate)) {
+                    return $lockError;
+                }
+            } else {
+                $targetDates = LectureProduction::whereIn('id', $validated['production_ids'])
+                    ->pluck('operational_date')
+                    ->map(fn ($d) => $d?->format('Y-m-d'))
+                    ->filter()
+                    ->unique();
+                foreach ($targetDates as $targetDate) {
+                    if ($lockError = $this->shiftLockService->lockErrorResponse($user, $shift, $targetDate)) {
+                        return $lockError;
+                    }
+                }
+            }
+        }
 
         $claimed = [];
         $conflicts = [];
@@ -360,6 +387,11 @@ class LectureProductionController extends Controller
             return $error;
         }
 
+        $lockDate = $this->resolveProductionLockDate($request, $shift, $production->operational_date?->format('Y-m-d'));
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $shift, $lockDate)) {
+            return $lockError;
+        }
+
         $validated = $request->validate([
             'vimeo_url' => ['nullable', 'string', 'max:500'],
             'vimeo_video_id' => ['nullable', 'string', 'max:64'],
@@ -472,6 +504,11 @@ class LectureProductionController extends Controller
         [$shift, $error] = $this->resolveAuthorizedProductionShift($request);
         if ($error !== null) {
             return $error;
+        }
+
+        $lockDate = $this->resolveProductionLockDate($request, $shift, $production->operational_date?->format('Y-m-d'));
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $shift, $lockDate)) {
+            return $lockError;
         }
 
         $validated = $request->validate([
@@ -602,12 +639,15 @@ class LectureProductionController extends Controller
      */
     public function activity(Request $request, LectureProduction $production): JsonResponse
     {
-        [, $error] = $this->resolveAuthorizedProductionShift($request);
+        [$shift, $error] = $this->resolveAuthorizedProductionShift($request);
         if ($error !== null) {
             return $error;
         }
 
         $actor = $request->user();
+        $lockDate = $this->resolveProductionLockDate($request, $shift, $production->operational_date?->format('Y-m-d'));
+        $isShiftLocked = ! $actor->isAdmin() && $this->shiftLockService->getActiveLock($shift, $lockDate) !== null;
+
         $activities = $production->activities()
             ->with([
                 'user:id,name,username',
@@ -617,8 +657,10 @@ class LectureProductionController extends Controller
                 'reversedBy:id,name',
             ])
             ->get()
-            ->map(function (LectureProductionActivity $a) use ($production, $actor) {
-                $undoCheck = $this->productionService->evaluateUndoEligibility($production, $a, $actor);
+            ->map(function (LectureProductionActivity $a) use ($production, $actor, $isShiftLocked) {
+                $undoCheck = $isShiftLocked
+                    ? ['can_undo' => false, 'reason' => 'تم حفظ تقرير الشيفت وإغلاقه لهذا اليوم ولا يمكن التراجع.']
+                    : $this->productionService->evaluateUndoEligibility($production, $a, $actor);
 
                 return [
                     'id' => $a->id,
@@ -663,9 +705,14 @@ class LectureProductionController extends Controller
         LectureProduction $production,
         LectureProductionActivity $activity
     ): JsonResponse {
-        [, $error] = $this->resolveAuthorizedProductionShift($request);
+        [$shift, $error] = $this->resolveAuthorizedProductionShift($request);
         if ($error !== null) {
             return $error;
+        }
+
+        $lockDate = $this->resolveProductionLockDate($request, $shift, $production->operational_date?->format('Y-m-d'));
+        if ($lockError = $this->shiftLockService->lockErrorResponse($request->user(), $shift, $lockDate)) {
+            return $lockError;
         }
 
         $validated = $request->validate([
@@ -750,6 +797,10 @@ class LectureProductionController extends Controller
         $operationalDate = $validated['operational_date']
             ?? $this->operationalDateService->resolveForShift($targetShift);
 
+        if ($lockError = $this->shiftLockService->lockErrorResponse($user, $targetShift, $operationalDate)) {
+            return $lockError;
+        }
+
         $summary = $this->productionService->buildHandoverSummary($operationalDate);
 
         $handover = ShiftHandover::create([
@@ -817,5 +868,19 @@ class LectureProductionController extends Controller
         }
 
         return [$shift, null];
+    }
+
+    private function extractExplicitDate(Request $request): ?string
+    {
+        $date = $request->input('operational_date') ?? $request->query('operational_date');
+
+        return (is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) ? $date : null;
+    }
+
+    private function resolveProductionLockDate(Request $request, ?Shift $shift, ?string $fallbackDate = null): ?string
+    {
+        return $this->extractExplicitDate($request)
+            ?? $fallbackDate
+            ?? ($shift ? $this->operationalDateService->resolveForShift($shift) : now()->toDateString());
     }
 }
