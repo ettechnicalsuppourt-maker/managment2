@@ -31,6 +31,37 @@ class LectureProductionController extends Controller
             return $error;
         }
 
+        $filterDate = null;
+        if ($date = $request->query('operational_date')) {
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                $filterDate = $date;
+            }
+        }
+
+        // Auto-sync any confirmed imported lectures matching this date (or all dates if unfiltered)
+        // that were saved without explicitly clicking "Submit to Production Queue" so Evening Shift
+        // can always see and produce them.
+        $missingLecturesQuery = Lecture::with(['importedBy', 'shift'])->doesntHave('production');
+        if ($filterDate !== null) {
+            $missingLecturesQuery->where(function ($q) use ($filterDate) {
+                $q->whereDate('operational_date', $filterDate)
+                    ->orWhereDate('lecture_date', $filterDate);
+            });
+        }
+        $missingLectures = $missingLecturesQuery->orderBy('id')->get();
+        if ($missingLectures->isNotEmpty()) {
+            $actor = $request->user();
+            DB::transaction(function () use ($missingLectures, $actor) {
+                foreach ($missingLectures as $lecture) {
+                    $this->productionService->submitLectureToQueue(
+                        $lecture,
+                        $lecture->importedBy ?? $actor,
+                        $lecture->shift
+                    );
+                }
+            });
+        }
+
         $query = LectureProduction::with([
             'lecture',
             'sourceShift:id,name,code',
@@ -49,12 +80,11 @@ class LectureProductionController extends Controller
             }
         }
 
-        $filterDate = null;
-        if ($date = $request->query('operational_date')) {
-            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-                $filterDate = $date;
-                $query->whereDate('operational_date', $filterDate);
-            }
+        if ($filterDate !== null) {
+            $query->where(function ($q) use ($filterDate) {
+                $q->whereDate('operational_date', $filterDate)
+                    ->orWhereHas('lecture', fn ($lq) => $lq->whereDate('lecture_date', $filterDate));
+            });
         }
 
         if ($assignedTo = $request->query('assigned_to_user_id')) {
@@ -76,10 +106,13 @@ class LectureProductionController extends Controller
             ->orderBy('id')
             ->get();
 
-        // Compute queue counters scoped to the selected operational date (so each day is isolated)
+        // Compute queue counters scoped to the selected date (matching operational_date OR lecture_date)
         $countsQuery = LectureProduction::select(['id', 'status', 'assigned_to_user_id', 'submitted_at']);
         if ($filterDate !== null) {
-            $countsQuery->whereDate('operational_date', $filterDate);
+            $countsQuery->where(function ($q) use ($filterDate) {
+                $q->whereDate('operational_date', $filterDate)
+                    ->orWhereHas('lecture', fn ($lq) => $lq->whereDate('lecture_date', $filterDate));
+            });
         }
         $allItems = $countsQuery->get();
         $counts = [
@@ -94,6 +127,35 @@ class LectureProductionController extends Controller
             'unfinished' => $allItems->whereIn('status', LectureProduction::UNFINISHED_STATUSES)->count(),
             'delayed' => $allItems->filter(fn ($p) => in_array($p->status, LectureProduction::UNFINISHED_STATUSES, true) && $p->submitted_at && $p->submitted_at->lt(now()->subHours(12)))->count(),
         ];
+
+        // Report unfinished lectures sitting on OTHER dates so Evening/Night shifts can view them in 1 click
+        $otherDatesUnfinishedCount = 0;
+        $otherUnfinishedDates = [];
+        if ($filterDate !== null) {
+            $otherUnfinishedProds = LectureProduction::with('lecture:id,lecture_date')
+                ->whereIn('status', LectureProduction::UNFINISHED_STATUSES)
+                ->whereDate('operational_date', '!=', $filterDate)
+                ->whereDoesntHave('lecture', fn ($lq) => $lq->whereDate('lecture_date', $filterDate))
+                ->get(['id', 'lecture_id', 'operational_date']);
+
+            $otherUnsubmittedLectures = Lecture::doesntHave('production')
+                ->whereDate('operational_date', '!=', $filterDate)
+                ->where(function ($q) use ($filterDate) {
+                    $q->whereNull('lecture_date')
+                        ->orWhereDate('lecture_date', '!=', $filterDate);
+                })
+                ->get(['id', 'operational_date', 'lecture_date']);
+
+            $otherDatesUnfinishedCount = $otherUnfinishedProds->count() + $otherUnsubmittedLectures->count();
+            $otherUnfinishedDates = $otherUnfinishedProds->toBase()
+                ->map(fn ($p) => $p->lecture?->lecture_date?->format('Y-m-d') ?: $p->operational_date?->format('Y-m-d'))
+                ->merge($otherUnsubmittedLectures->toBase()->map(fn ($l) => $l->lecture_date?->format('Y-m-d') ?: $l->operational_date?->format('Y-m-d')))
+                ->filter()
+                ->unique()
+                ->sortDesc()
+                ->values()
+                ->all();
+        }
 
         $previousHandover = ShiftHandover::with(['shift:id,name,code', 'user:id,name'])
             ->orderByDesc('handed_over_at')
@@ -110,6 +172,8 @@ class LectureProductionController extends Controller
             'counts' => $counts,
             'items' => $items->map(fn (LectureProduction $p) => $this->productionService->serializeProduction($p))->values(),
             'previous_handover' => $this->productionService->serializeHandover($previousHandover),
+            'other_dates_unfinished_count' => $otherDatesUnfinishedCount,
+            'other_unfinished_dates' => $otherUnfinishedDates,
         ]);
     }
 

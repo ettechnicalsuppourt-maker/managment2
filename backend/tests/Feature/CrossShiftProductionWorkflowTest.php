@@ -309,4 +309,72 @@ class CrossShiftProductionWorkflowTest extends TestCase
             ->get('/api/admin/production/export')
             ->assertOk();
     }
+
+    public function test_evening_shift_sees_lectures_by_lecture_date_auto_syncs_unsubmitted_and_reports_other_unfinished_dates(): void
+    {
+        $nightLead = User::where('username', 'night_lead')->firstOrFail();
+        $eveningLead = User::where('username', 'evening_lead')->firstOrFail();
+
+        // 1. Night Shift imports a lecture on operational_date 2026-12-15 WITHOUT submit_to_production,
+        //    but its actual lecture_date is 2026-12-16 (today's Evening Shift).
+        //    Plus another lecture strictly for 2026-12-15.
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/mxc/lectures/import', [
+                'operational_date' => '2026-12-15',
+                'submit_to_production' => false,
+                'lectures' => [
+                    [
+                        'course_name' => 'HVAC NextDay',
+                        'course_identifier' => '401',
+                        'lecture_number' => 'محاضرة رقم 1',
+                        'instructor_name' => 'م. أحمد',
+                        'lecture_date' => '2026-12-16',
+                    ],
+                    [
+                        'course_name' => 'BIM Yesterday',
+                        'course_identifier' => '402',
+                        'lecture_number' => 'محاضرة رقم 2',
+                        'instructor_name' => 'م. كريم',
+                        'lecture_date' => '2026-12-15',
+                    ],
+                ],
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseCount('lecture_production', 0);
+
+        // 2. Evening Shift opens the production queue on 2026-12-16:
+        //    - "HVAC NextDay" (lecture_date=2026-12-16) is auto-synced and visible immediately!
+        //    - "BIM Yesterday" (2026-12-15) does NOT leak into 2026-12-16's list,
+        //      and is reported via other_dates_unfinished_count = 1.
+        $res = $this->actingAs($eveningLead, 'sanctum')
+            ->getJson('/api/production/queue?operational_date=2026-12-16')
+            ->assertOk()
+            ->assertJsonPath('counts.total', 1)
+            ->assertJsonPath('counts.pending', 1)
+            ->assertJsonPath('items.0.course_name', 'HVAC NextDay')
+            ->assertJsonPath('other_dates_unfinished_count', 1)
+            ->assertJsonPath('other_unfinished_dates.0', '2026-12-15');
+
+        $prodId = $res->json('items.0.id');
+
+        // 3. Evening Shift can immediately mark it as editing and generate its 2026-12-16 report
+        $this->actingAs($eveningLead, 'sanctum')
+            ->patchJson("/api/production/{$prodId}/status", [
+                'status' => LectureProduction::STATUS_EDITING,
+            ])
+            ->assertOk();
+
+        $reportContent = (string) $this->actingAs($eveningLead, 'sanctum')
+            ->postJson('/api/reports', [
+                'report_date' => '2026-12-16',
+                'include_pending' => false,
+                'channel' => 'saved',
+            ])
+            ->assertCreated()
+            ->json('report.report_content');
+
+        $this->assertStringContainsString('HVAC NextDay 401', $reportContent);
+        $this->assertStringNotContainsString('BIM Yesterday 402', $reportContent);
+    }
 }

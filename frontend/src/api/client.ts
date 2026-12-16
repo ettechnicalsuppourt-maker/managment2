@@ -313,6 +313,8 @@ export const api = {
       counts: ProductionCounts;
       items: LectureProductionItem[];
       previous_handover: ShiftHandoverRecord | null;
+      other_dates_unfinished_count?: number;
+      other_unfinished_dates?: string[];
     }>(`/production/queue${suffix}`);
   },
 

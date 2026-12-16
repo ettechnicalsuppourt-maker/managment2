@@ -102,6 +102,13 @@ export function LectureProductionTracker({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [claiming, setClaiming] = useState(false);
+  const [showAllDates, setShowAllDates] = useState(false);
+  const [otherDatesUnfinishedCount, setOtherDatesUnfinishedCount] = useState(0);
+  const [otherUnfinishedDates, setOtherUnfinishedDates] = useState<string[]>([]);
+
+  useEffect(() => {
+    setShowAllDates(false);
+  }, [operationalDate]);
 
   // Vimeo Upload Modal
   const [vimeoTarget, setVimeoTarget] = useState<LectureProductionItem | null>(null);
@@ -124,7 +131,7 @@ export function LectureProductionTracker({
     try {
       const [queueRes, handoverRes] = await Promise.all([
         api.getProductionQueue({
-          operational_date: operationalDate,
+          operational_date: showAllDates ? undefined : operationalDate,
           status: statusFilter,
           shift_id: isAdmin ? shiftId : undefined,
           search: searchQuery.trim() || undefined,
@@ -136,6 +143,8 @@ export function LectureProductionTracker({
       ]);
       setItems(queueRes.items);
       setCounts(queueRes.counts);
+      setOtherDatesUnfinishedCount(queueRes.other_dates_unfinished_count ?? 0);
+      setOtherUnfinishedDates(queueRes.other_unfinished_dates ?? []);
       setPreviousHandover(handoverRes.latest_handover ?? queueRes.previous_handover);
       setLiveHandoverSummary(handoverRes.live_summary);
     } catch (err) {
@@ -146,7 +155,7 @@ export function LectureProductionTracker({
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, searchQuery, operationalDate, shiftId, isAdmin, toast]);
+  }, [statusFilter, searchQuery, operationalDate, showAllDates, shiftId, isAdmin, toast]);
 
   useEffect(() => {
     void fetchQueue();
@@ -309,6 +318,7 @@ export function LectureProductionTracker({
 
   const filterButtons: Array<{ key: string; label: string; count: number }> = [
     { key: 'all', label: 'الكل (All)', count: counts.total },
+    { key: 'unfinished', label: 'غير مكتملة', count: counts.unfinished },
     { key: 'pending', label: 'قيد الانتظار', count: counts.pending },
     { key: 'processing', label: 'معالجة (Processing)', count: counts.processing ?? 0 },
     { key: 'editing', label: 'مونتاج (Editing)', count: counts.editing ?? 0 },
@@ -457,7 +467,7 @@ export function LectureProductionTracker({
             {item.status !== 'completed' && (
               <>
                 {(!item.assigned_to_user_id ||
-                  (isNightShift && item.assigned_shift_id !== shiftId)) &&
+                  (item.assigned_shift_id !== null && item.assigned_shift_id !== shiftId)) &&
                   ['pending', 'in_progress', 'processing', 'editing', 'needs_attention'].includes(
                     item.status
                   ) && (
@@ -617,6 +627,50 @@ export function LectureProductionTracker({
                   <strong>ملاحظات الشيفت السابق:</strong> {previousHandover.notes}
                 </p>
               )}
+            </div>
+          )}
+
+          {/* Banner for unfinished lectures on other dates / scope toggle */}
+          {!showAllDates && otherDatesUnfinishedCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>
+                  توجد <strong>{otherDatesUnfinishedCount}</strong> محاضرة غير مكتملة من تواريخ أخرى
+                  {otherUnfinishedDates.length > 0 ? ` (${otherUnfinishedDates.join('، ')})` : ''}{' '}
+                  بانتظار المونتاج والرفع.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAllDates(true);
+                  setStatusFilter('unfinished');
+                  setSelectedIds([]);
+                }}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700"
+              >
+                عرض جميع المحاضرات غير المكتملة ({otherDatesUnfinishedCount})
+              </button>
+            </div>
+          )}
+
+          {showAllDates && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-950">
+              <span className="font-bold">
+                يتم الآن عرض المحاضرات من جميع التواريخ (بما فيها المحاضرات المرحلة غير المكتملة).
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAllDates(false);
+                  setStatusFilter('all');
+                  setSelectedIds([]);
+                }}
+                className="rounded-lg border border-sky-300 bg-white px-3 py-1 text-xs font-bold text-sky-900 hover:bg-sky-100"
+              >
+                العودة لمحاضرات اليوم ({operationalDate})
+              </button>
             </div>
           )}
 

@@ -270,9 +270,12 @@ class LectureProductionService
             'uploadedBy:id,name,username',
         ]);
 
-        // Scope handover summary strictly to the selected operational date so each day stays isolated
+        // Scope handover summary to the selected operational date (matching operational_date OR lecture_date)
         if ($operationalDate !== null) {
-            $query->whereDate('operational_date', $operationalDate);
+            $query->where(function ($q) use ($operationalDate) {
+                $q->whereDate('operational_date', $operationalDate)
+                    ->orWhereHas('lecture', fn ($lq) => $lq->whereDate('lecture_date', $operationalDate));
+            });
         }
 
         $items = $query->orderBy('operational_date')->orderBy('id')->get();
@@ -287,7 +290,10 @@ class LectureProductionService
         $assigned = $items->whereNotNull('assigned_to_user_id')->count();
 
         $targetDate = $operationalDate ?? now()->toDateString();
-        $newMxcImportsCount = Lecture::whereDate('operational_date', $targetDate)->count();
+        $newMxcImportsCount = Lecture::where(function ($q) use ($targetDate) {
+            $q->whereDate('operational_date', $targetDate)
+                ->orWhereDate('lecture_date', $targetDate);
+        })->count();
         $zoomAssignments = LectureZoomAssignment::where(function ($q) use ($targetDate) {
             $q->whereDate('operational_date', $targetDate)
                 ->orWhereDate('lecture_date', $targetDate);
@@ -427,9 +433,10 @@ class LectureProductionService
             ];
         }
 
-        // Evening Shift Report (strictly scoped to $reportDate so yesterday's lectures never leak into today's 4 PM shift)
+        // Evening Shift Report (scoped to $reportDate by operational_date OR lecture_date so today's lectures always appear while yesterday's never leak in)
         $eveningDayItems = $allRelevant
-            ->filter(fn (LectureProduction $p) => $p->operational_date?->format('Y-m-d') === $reportDate)
+            ->filter(fn (LectureProduction $p) => $p->operational_date?->format('Y-m-d') === $reportDate
+                || $p->lecture?->lecture_date?->format('Y-m-d') === $reportDate)
             ->values();
 
         $eveningUploadEvents = $unreportedUploadActivities
@@ -438,7 +445,9 @@ class LectureProductionService
                 if (! $p || ! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
                     return false;
                 }
-                if ($p->operational_date?->format('Y-m-d') !== $reportDate && $act->created_at?->format('Y-m-d') !== $reportDate) {
+                if ($p->operational_date?->format('Y-m-d') !== $reportDate
+                    && $p->lecture?->lecture_date?->format('Y-m-d') !== $reportDate
+                    && $act->created_at?->format('Y-m-d') !== $reportDate) {
                     return false;
                 }
                 $byEvening = (int) ($act->shift_id ?? 0) === (int) $shift->id

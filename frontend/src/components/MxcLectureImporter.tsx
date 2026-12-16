@@ -781,20 +781,6 @@ export function MxcLectureImporter({
                 <button
                   type="button"
                   disabled={importing || selectedRows.length === 0}
-                  onClick={() => void handleImportSelected(false)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-xs transition hover:bg-emerald-50 disabled:opacity-50"
-                >
-                  {importing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  <span>استيراد المحدد ({selectedRows.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={importing || selectedRows.length === 0}
                   onClick={() => void handleImportSelected(true)}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
                 >
@@ -803,7 +789,7 @@ export function MxcLectureImporter({
                   ) : (
                     <Send className="h-3.5 w-3.5" />
                   )}
-                  <span>تأكيد وإرسال لقائمة الإنتاج – Submit to Production Queue ({selectedRows.length})</span>
+                  <span>تأكيد الاستيراد وإرسال لقائمة الإنتاج ({selectedRows.length})</span>
                 </button>
               </div>
             </div>
