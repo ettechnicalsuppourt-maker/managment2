@@ -42,6 +42,7 @@ class ZoomAssignmentController extends Controller
         $lectures = Lecture::with([
             'zoomAssignment.createdBy:id,name',
             'zoomAssignment.updatedBy:id,name',
+            'zoomAssignment.linkSentBy:id,name',
         ])
             ->where(function ($q) use ($operationalDate) {
                 $q->whereDate('operational_date', $operationalDate)
@@ -70,6 +71,11 @@ class ZoomAssignmentController extends Controller
                     'status_label' => LectureZoomAssignment::arabicStatusLabel($status),
                     'zoom_room_number' => $assign?->zoom_room_number,
                     'meeting_url' => $assign?->meeting_url ?? '',
+                    'instructor_contact' => $assign?->instructor_contact ?? '',
+                    'link_sent_to_instructor' => (bool) ($assign?->link_sent_to_instructor ?? false),
+                    'link_sent_at' => $assign?->link_sent_at?->toIso8601String(),
+                    'link_sent_by_name' => $assign?->linkSentBy?->name ?? '',
+                    'notification_state' => $assign ? $assign->notificationState() : 'not_created',
                     'notes' => $assign?->notes ?? '',
                     'created_by_name' => $assign?->createdBy?->name ?? '',
                     'updated_by_name' => $assign?->updatedBy?->name ?? '',
@@ -83,6 +89,8 @@ class ZoomAssignmentController extends Controller
         $summary = [
             'total_lectures' => $lectures->count(),
             'created' => $lectures->where('status', LectureZoomAssignment::STATUS_CREATED)->count(),
+            'sent_to_instructor' => $lectures->where('notification_state', 'sent_to_instructor')->count(),
+            'created_not_sent' => $lectures->where('notification_state', 'created_not_sent')->count(),
             'pending' => $lectures->where('status', LectureZoomAssignment::STATUS_PENDING)->count(),
             'needs_update' => $lectures->where('status', LectureZoomAssignment::STATUS_NEEDS_UPDATE)->count(),
             'cancelled' => $lectures->where('status', LectureZoomAssignment::STATUS_CANCELLED)->count(),
@@ -113,8 +121,10 @@ class ZoomAssignmentController extends Controller
 
         $validated = $request->validate([
             'zoom_room_number' => ['required', 'integer', 'min:0', 'max:99'],
-            'meeting_url' => ['required', 'string', 'max:500'],
+            'meeting_url' => ['nullable', 'string', 'max:500'],
             'status' => ['nullable', 'in:created,needs_update'],
+            'instructor_name' => ['nullable', 'string', 'max:255'],
+            'instructor_contact' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:1500'],
         ]);
 
@@ -122,9 +132,11 @@ class ZoomAssignmentController extends Controller
             lecture: $lecture,
             actor: $request->user(),
             roomNumber: (int) $validated['zoom_room_number'],
-            meetingUrl: $validated['meeting_url'],
+            meetingUrl: $validated['meeting_url'] ?? null,
             status: $validated['status'] ?? LectureZoomAssignment::STATUS_CREATED,
-            notes: $validated['notes'] ?? null
+            notes: $validated['notes'] ?? null,
+            instructorName: $validated['instructor_name'] ?? null,
+            instructorContact: $validated['instructor_contact'] ?? null
         );
 
         if (! $result['ok']) {
@@ -139,6 +151,39 @@ class ZoomAssignmentController extends Controller
             'message' => $result['message'],
             'assignment' => $this->serializeAssignment($result['assignment']),
         ], $result['status']);
+    }
+
+    /**
+     * Night Shift or Admin: Confirm that the created Zoom link was sent to the instructor.
+     */
+    public function markSent(Request $request, LectureZoomAssignment $assignment): JsonResponse
+    {
+        if (! $this->canManageZoom($request->user())) {
+            return response()->json(['message' => 'غير مصرح لك بتأكيد إرسال روابط Zoom.'], 403);
+        }
+
+        $validated = $request->validate([
+            'instructor_name' => ['nullable', 'string', 'max:255'],
+            'instructor_contact' => ['nullable', 'string', 'max:255'],
+            'notes' => ['nullable', 'string', 'max:1500'],
+        ]);
+
+        $result = $this->zoomService->markSentToInstructor(
+            assignment: $assignment,
+            actor: $request->user(),
+            instructorName: $validated['instructor_name'] ?? null,
+            instructorContact: $validated['instructor_contact'] ?? null,
+            notes: $validated['notes'] ?? null
+        );
+
+        if (! $result['ok']) {
+            return response()->json(['message' => $result['message']], $result['status']);
+        }
+
+        return response()->json([
+            'message' => $result['message'],
+            'assignment' => $this->serializeAssignment($result['assignment']),
+        ]);
     }
 
     /**
@@ -331,6 +376,12 @@ class ZoomAssignmentController extends Controller
             'lecture_id' => $a->lecture_id,
             'zoom_room_number' => $a->zoom_room_number,
             'meeting_url' => $a->meeting_url ?? '',
+            'instructor_name' => $a->instructor_name ?? '',
+            'instructor_contact' => $a->instructor_contact ?? '',
+            'link_sent_to_instructor' => (bool) $a->link_sent_to_instructor,
+            'link_sent_at' => $a->link_sent_at?->toIso8601String(),
+            'link_sent_by_name' => $a->linkSentBy?->name ?? '',
+            'notification_state' => $a->notificationState(),
             'status' => $a->status,
             'status_label' => LectureZoomAssignment::arabicStatusLabel($a->status),
             'operational_date' => $a->operational_date?->format('Y-m-d') ?? '',

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 
 class ZoomAssignmentService
 {
+    public const MAX_MEETINGS_PER_ROOM = 2;
     /**
      * Parse a time string such as "05:30 PM", "09:00 AM", "06:00", "18:00" into minutes since midnight.
      * For MXC times without AM/PM (typically evening 05:00-11:59), normalizes hours 1..11 to PM (13..23)
@@ -128,6 +129,10 @@ class ZoomAssignmentService
         $available = [];
         foreach ($rooms as $room) {
             $roomAssignments = $occupied->get($room->room_number, collect());
+            // Room capacity cap: maximum 2 active meetings per Zoom room per day
+            if ($roomAssignments->count() >= self::MAX_MEETINGS_PER_ROOM) {
+                continue;
+            }
             $hasOverlap = false;
             foreach ($roomAssignments as $existing) {
                 if ($this->timesOverlap($startTime, $endTime, $existing->start_time, $existing->end_time)) {
@@ -151,6 +156,11 @@ class ZoomAssignmentService
         return [
             'zoom_room_number' => $assignment->zoom_room_number,
             'meeting_url' => $assignment->meeting_url,
+            'instructor_name' => $assignment->instructor_name,
+            'instructor_contact' => $assignment->instructor_contact,
+            'link_sent_to_instructor' => (bool) $assignment->link_sent_to_instructor,
+            'link_sent_at' => $assignment->link_sent_at?->toDateTimeString(),
+            'link_sent_by_user_id' => $assignment->link_sent_by_user_id,
             'status' => $assignment->status,
             'start_time' => $assignment->start_time,
             'end_time' => $assignment->end_time,
@@ -160,7 +170,7 @@ class ZoomAssignmentService
     }
 
     /**
-     * Assign or update a Zoom room & meeting URL for a lecture with transactional overlap detection.
+     * Assign or update a Zoom room & meeting URL for a lecture with transactional overlap & capacity detection.
      *
      * @return array{ok: bool, status: int, message: string, assignment?: LectureZoomAssignment, conflict?: array, available_rooms?: array}
      */
@@ -168,9 +178,11 @@ class ZoomAssignmentService
         Lecture $lecture,
         User $actor,
         int $roomNumber,
-        string $meetingUrl,
+        ?string $meetingUrl = null,
         string $status = LectureZoomAssignment::STATUS_CREATED,
-        ?string $notes = null
+        ?string $notes = null,
+        ?string $instructorName = null,
+        ?string $instructorContact = null
     ): array {
         ZoomRoom::ensureDefaultRooms();
 
@@ -183,13 +195,15 @@ class ZoomAssignmentService
             ];
         }
 
-        if (! LectureZoomAssignment::isValidZoomUrl($meetingUrl)) {
+        $cleanUrl = $meetingUrl !== null ? trim($meetingUrl) : '';
+        if ($cleanUrl !== '' && ! LectureZoomAssignment::isValidZoomUrl($cleanUrl)) {
             return [
                 'ok' => false,
                 'status' => 422,
-                'message' => 'يرجى إدخال رابط اجتماع Zoom صحيح (مثل https://us06web.zoom.us/j/123456789).',
+                'message' => 'يرجى إدخال رابط اجتماع Zoom صحيح (مثل https://us06web.zoom.us/j/123456789) أو ترك الحقل فارغاً.',
             ];
         }
+        $storedUrl = $cleanUrl !== '' ? $cleanUrl : null;
 
         $lectureDate = $lecture->lecture_date?->format('Y-m-d')
             ?? $lecture->operational_date?->format('Y-m-d')
@@ -202,16 +216,42 @@ class ZoomAssignmentService
             $lecture,
             $actor,
             $roomNumber,
-            $meetingUrl,
+            $storedUrl,
             $status,
             $notes,
+            $instructorName,
+            $instructorContact,
             $lectureDate,
             $operationalDate,
             $startTime,
             $endTime
         ) {
-            // Check overlap conflict inside transaction with lockForUpdate
+            // Check capacity (max 2 meetings per Zoom room) AND time overlap inside transaction with lockForUpdate
             if (in_array($status, LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES, true)) {
+                $roomActiveCount = LectureZoomAssignment::where('zoom_room_number', $roomNumber)
+                    ->whereDate('lecture_date', $lectureDate)
+                    ->whereIn('status', LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES)
+                    ->where('lecture_id', '!=', $lecture->id)
+                    ->lockForUpdate()
+                    ->count();
+
+                if ($roomActiveCount >= self::MAX_MEETINGS_PER_ROOM) {
+                    $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id);
+
+                    return [
+                        'ok' => false,
+                        'status' => 409,
+                        'message' => "روم Zoom {$roomNumber} وصل للحد الأقصى (محاضرتان فقط لكل روم). يرجى اختيار روم آخر متاح.",
+                        'conflict' => [
+                            'reason' => 'room_capacity_reached',
+                            'zoom_room_number' => $roomNumber,
+                            'max_capacity' => self::MAX_MEETINGS_PER_ROOM,
+                            'current_count' => $roomActiveCount,
+                        ],
+                        'available_rooms' => $suggested,
+                    ];
+                }
+
                 $conflict = $this->findConflict($roomNumber, $lectureDate, $startTime, $endTime, $lecture->id);
                 if ($conflict !== null) {
                     $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id);
@@ -254,7 +294,14 @@ class ZoomAssignmentService
                 $assignment = LectureZoomAssignment::create([
                     'lecture_id' => $lecture->id,
                     'zoom_room_number' => $roomNumber,
-                    'meeting_url' => trim($meetingUrl),
+                    'meeting_url' => $storedUrl,
+                    'instructor_name' => $instructorName !== null && trim($instructorName) !== ''
+                        ? trim($instructorName)
+                        : ($lecture->instructor_name ?: null),
+                    'instructor_contact' => $instructorContact !== null && trim($instructorContact) !== ''
+                        ? trim($instructorContact)
+                        : null,
+                    'link_sent_to_instructor' => false,
                     'status' => $status,
                     'operational_date' => $operationalDate,
                     'lecture_date' => $lectureDate,
@@ -271,7 +318,13 @@ class ZoomAssignmentService
                 $wasCancelled = $existing->status === LectureZoomAssignment::STATUS_CANCELLED;
 
                 $existing->zoom_room_number = $roomNumber;
-                $existing->meeting_url = trim($meetingUrl);
+                $existing->meeting_url = $storedUrl;
+                if ($instructorName !== null) {
+                    $existing->instructor_name = trim($instructorName) !== '' ? trim($instructorName) : $existing->instructor_name;
+                }
+                if ($instructorContact !== null) {
+                    $existing->instructor_contact = trim($instructorContact) !== '' ? trim($instructorContact) : null;
+                }
                 $existing->status = $status;
                 $existing->lecture_date = $lectureDate;
                 $existing->start_time = $startTime;
@@ -300,7 +353,7 @@ class ZoomAssignmentService
                 'new_values' => $afterSnapshot,
                 'notes' => $notes !== null && trim($notes) !== ''
                     ? trim($notes)
-                    : "Zoom {$roomNumber} – {$assignment->meeting_url}",
+                    : ($assignment->meeting_url ? "Zoom {$roomNumber} – {$assignment->meeting_url}" : "Zoom {$roomNumber}"),
                 'created_at' => now(),
             ]);
 
@@ -310,7 +363,7 @@ class ZoomAssignmentService
                 'ok' => true,
                 'status' => $isNew ? 201 : 200,
                 'message' => $isNew
-                    ? "تم تعيين Zoom {$roomNumber} وحفظ رابط الاجتماع بنجاح."
+                    ? "تم تعيين Zoom {$roomNumber} بنجاح."
                     : "تم تحديث تعيين Zoom {$roomNumber} بنجاح.",
                 'assignment' => $assignment,
             ];
@@ -360,6 +413,68 @@ class ZoomAssignmentService
     }
 
     /**
+     * Confirm that a created Zoom link was actually sent to the instructor.
+     */
+    public function markSentToInstructor(
+        LectureZoomAssignment $assignment,
+        User $actor,
+        ?string $instructorName = null,
+        ?string $instructorContact = null,
+        ?string $notes = null
+    ): array {
+        return DB::transaction(function () use ($assignment, $actor, $instructorName, $instructorContact, $notes) {
+            $locked = LectureZoomAssignment::whereKey($assignment->id)->lockForUpdate()->with('lecture')->firstOrFail();
+
+            if (! in_array($locked->status, LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES, true) || $locked->zoom_room_number === null) {
+                return [
+                    'ok' => false,
+                    'status' => 422,
+                    'message' => 'يجب تعيين روم Zoom أولاً قبل تأكيد إرساله للمحاضر.',
+                ];
+            }
+
+            $before = $this->captureSnapshot($locked);
+            $locked->link_sent_to_instructor = true;
+            $locked->link_sent_at = now();
+            $locked->link_sent_by_user_id = $actor->id;
+            if ($instructorName !== null && trim($instructorName) !== '') {
+                $locked->instructor_name = trim($instructorName);
+            } elseif (empty($locked->instructor_name) && $locked->lecture?->instructor_name) {
+                $locked->instructor_name = $locked->lecture->instructor_name;
+            }
+            if ($instructorContact !== null && trim($instructorContact) !== '') {
+                $locked->instructor_contact = trim($instructorContact);
+            }
+            $locked->updated_by_user_id = $actor->id;
+            $locked->save();
+
+            LectureZoomActivity::create([
+                'lecture_zoom_assignment_id' => $locked->id,
+                'lecture_id' => $locked->lecture_id,
+                'user_id' => $actor->id,
+                'action' => LectureZoomActivity::ACTION_LINK_SENT,
+                'from_status' => $locked->status,
+                'to_status' => $locked->status,
+                'previous_values' => $before,
+                'new_values' => $this->captureSnapshot($locked),
+                'notes' => $notes !== null && trim($notes) !== ''
+                    ? trim($notes)
+                    : 'تم تأكيد إرسال رابط Zoom للمحاضر: '.($locked->instructor_name ?: '—'),
+                'created_at' => now(),
+            ]);
+
+            $locked->load(['lecture', 'createdBy:id,name', 'updatedBy:id,name', 'linkSentBy:id,name']);
+
+            return [
+                'ok' => true,
+                'status' => 200,
+                'message' => 'تم تأكيد إرسال رابط Zoom للمحاضر بنجاح.',
+                'assignment' => $locked,
+            ];
+        });
+    }
+
+    /**
      * Restore a cancelled Zoom assignment after re-verifying room availability.
      */
     public function restore(LectureZoomAssignment $assignment, User $actor, ?string $notes = null): array
@@ -401,7 +516,7 @@ class ZoomAssignmentService
             }
 
             $before = $this->captureSnapshot($locked);
-            $locked->status = $locked->meeting_url
+            $locked->status = $locked->zoom_room_number !== null
                 ? LectureZoomAssignment::STATUS_CREATED
                 : LectureZoomAssignment::STATUS_PENDING;
             $locked->cancelled_at = null;
@@ -502,6 +617,17 @@ class ZoomAssignmentService
 
             $lockedAssign->zoom_room_number = $targetRoom;
             $lockedAssign->meeting_url = $prev['meeting_url'] ?? null;
+            if (array_key_exists('instructor_name', $prev)) {
+                $lockedAssign->instructor_name = $prev['instructor_name'];
+            }
+            if (array_key_exists('instructor_contact', $prev)) {
+                $lockedAssign->instructor_contact = $prev['instructor_contact'];
+            }
+            if (array_key_exists('link_sent_to_instructor', $prev)) {
+                $lockedAssign->link_sent_to_instructor = (bool) $prev['link_sent_to_instructor'];
+                $lockedAssign->link_sent_at = $prev['link_sent_at'] ?? null;
+                $lockedAssign->link_sent_by_user_id = $prev['link_sent_by_user_id'] ?? null;
+            }
             $lockedAssign->status = $targetStatus;
             $lockedAssign->notes = $prev['notes'] ?? null;
             $lockedAssign->cancelled_at = $prev['cancelled_at'] ?? null;
@@ -588,7 +714,7 @@ class ZoomAssignmentService
     }
 
     /**
-     * Build confirmed & pending Zoom link sections for the Night Shift WhatsApp report.
+     * Build confirmed, sent, unsent, and pending Zoom link sections for the Overnight Shift WhatsApp report.
      */
     public function buildNightShiftReportZoomData(string $reportDate): array
     {
@@ -601,18 +727,28 @@ class ZoomAssignmentService
             ->get();
 
         $confirmed = [];
+        $sentLinks = [];
+        $unsentLinks = [];
         $pending = [];
 
         foreach ($lectures as $lecture) {
             $assign = $lecture->zoomAssignment;
             if ($assign && $assign->status === LectureZoomAssignment::STATUS_CREATED && $assign->zoom_room_number !== null) {
-                $confirmed[] = [
+                $entry = [
                     'lecture_id' => $lecture->id,
                     'zoom_room_number' => (int) $assign->zoom_room_number,
                     'course_title' => $lecture->displayCourseTitle(),
                     'lecture_number' => $lecture->lecture_number ?? '',
+                    'instructor_name' => $assign->instructor_name ?: ($lecture->instructor_name ?? ''),
                     'meeting_url' => $assign->meeting_url ?? '',
+                    'link_sent_to_instructor' => (bool) $assign->link_sent_to_instructor,
                 ];
+                $confirmed[] = $entry;
+                if ($assign->link_sent_to_instructor) {
+                    $sentLinks[] = $entry;
+                } else {
+                    $unsentLinks[] = $entry;
+                }
             } elseif (! $assign || in_array($assign->status, [LectureZoomAssignment::STATUS_PENDING, LectureZoomAssignment::STATUS_NEEDS_UPDATE], true)) {
                 $pending[] = [
                     'lecture_id' => $lecture->id,
@@ -623,9 +759,13 @@ class ZoomAssignmentService
         }
 
         usort($confirmed, fn ($a, $b) => $a['zoom_room_number'] <=> $b['zoom_room_number']);
+        usort($sentLinks, fn ($a, $b) => $a['zoom_room_number'] <=> $b['zoom_room_number']);
+        usort($unsentLinks, fn ($a, $b) => $a['zoom_room_number'] <=> $b['zoom_room_number']);
 
         return [
             'confirmed_links' => $confirmed,
+            'sent_links' => $sentLinks,
+            'unsent_links' => $unsentLinks,
             'pending_links' => $pending,
         ];
     }

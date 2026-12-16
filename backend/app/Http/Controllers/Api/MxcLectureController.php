@@ -9,6 +9,7 @@ use App\Models\Shift;
 use App\Services\Mxc\MxcLecturePostProcessor;
 use App\Services\Mxc\MxcVisionExtractionService;
 use App\Services\OperationalDateService;
+use App\Services\Production\DailyClosureService;
 use App\Services\Production\LectureProductionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,8 +25,29 @@ class MxcLectureController extends Controller
         private readonly OperationalDateService $operationalDateService,
         private readonly MxcVisionExtractionService $visionExtractor,
         private readonly MxcLecturePostProcessor $postProcessor,
-        private readonly LectureProductionService $productionService
+        private readonly LectureProductionService $productionService,
+        private readonly DailyClosureService $dailyClosureService
     ) {}
+
+    /**
+     * Return strict Daily Lecture Closure status for the target operational date.
+     */
+    public function closureStatus(Request $request): JsonResponse
+    {
+        [$shift, $errorResponse] = $this->resolveAuthorizedNightShift($request);
+        if ($errorResponse !== null) {
+            return $errorResponse;
+        }
+
+        $dateParam = $request->query('date');
+        $operationalDate = ($dateParam && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateParam))
+            ? $dateParam
+            : $this->operationalDateService->resolveForShift($shift);
+
+        return response()->json([
+            'closure' => $this->dailyClosureService->evaluateForImport($operationalDate),
+        ]);
+    }
 
     /**
      * List confirmed imported lectures for the Night Shift and operational date.
@@ -55,6 +77,7 @@ class MxcLectureController extends Controller
             'shift_id' => $shift->id,
             'total_imported' => $lectures->count(),
             'lectures' => $lectures,
+            'closure' => $this->dailyClosureService->evaluateForImport($operationalDate),
         ]);
     }
 
@@ -91,6 +114,17 @@ class MxcLectureController extends Controller
         $user = $request->user();
         $operationalDate = $validated['operational_date']
             ?? $this->operationalDateService->resolveForShift($shift);
+
+        // Strict Daily Lecture Closure Gate: block uploading/extracting new screenshots
+        // until 100% of previous operational day's lectures are explicitly completed.
+        $closure = $this->dailyClosureService->evaluateForImport($operationalDate);
+        if (! $closure['can_import']) {
+            return response()->json([
+                'message' => $closure['blocking_reason'],
+                'code' => 'DAILY_CLOSURE_REQUIRED',
+                'closure' => $closure,
+            ], 409);
+        }
 
         $disk = (string) config('mxc.storage.disk', 'local');
         $baseDir = trim((string) config('mxc.storage.directory', 'mxc-screenshots'), '/');
@@ -272,6 +306,17 @@ class MxcLectureController extends Controller
 
         $user = $request->user();
         $operationalDate = $validated['operational_date'];
+
+        // Strict Daily Lecture Closure Gate: block confirming/importing new lectures
+        // until 100% of previous operational day's lectures are explicitly completed.
+        $closure = $this->dailyClosureService->evaluateForImport($operationalDate);
+        if (! $closure['can_import']) {
+            return response()->json([
+                'message' => $closure['blocking_reason'],
+                'code' => 'DAILY_CLOSURE_REQUIRED',
+                'closure' => $closure,
+            ], 409);
+        }
 
         $existingFingerprints = Lecture::where('shift_id', $shift->id)
             ->whereDate('operational_date', $operationalDate)

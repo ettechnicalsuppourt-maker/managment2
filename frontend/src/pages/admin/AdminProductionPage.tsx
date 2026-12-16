@@ -23,7 +23,9 @@ import type {
 
 const STATUS_OPTIONS: Array<{ value: ProductionStatus; label: string }> = [
   { value: 'pending', label: 'قيد الانتظار (Pending)' },
-  { value: 'in_progress', label: 'جاري الإنتاج (In Progress)' },
+  { value: 'in_progress', label: 'جاري العمل (In Progress)' },
+  { value: 'processing', label: 'معالجة (Processing)' },
+  { value: 'editing', label: 'مونتاج (Editing)' },
   { value: 'uploaded_to_vimeo', label: 'تم الرفع على Vimeo' },
   { value: 'needs_attention', label: 'يحتاج متابعة (Needs Attention)' },
   { value: 'completed', label: 'مكتملة (Completed)' },

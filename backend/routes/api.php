@@ -49,6 +49,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
 
     // Night Shift MXC Screenshot-Based Lecture Import
     Route::prefix('mxc')->group(function () {
+        Route::get('/closure-status', [MxcLectureController::class, 'closureStatus']);
         Route::get('/lectures', [MxcLectureController::class, 'index']);
         Route::post('/extract', [MxcLectureController::class, 'extract']);
         Route::post('/lectures/import', [MxcLectureController::class, 'import']);
@@ -73,6 +74,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::prefix('zoom')->group(function () {
         Route::get('/dashboard', [ZoomAssignmentController::class, 'dashboard']);
         Route::post('/lectures/{lecture}/assign', [ZoomAssignmentController::class, 'assign']);
+        Route::post('/assignments/{assignment}/mark-sent', [ZoomAssignmentController::class, 'markSent']);
         Route::post('/assignments/{assignment}/cancel', [ZoomAssignmentController::class, 'cancel']);
         Route::post('/assignments/{assignment}/restore', [ZoomAssignmentController::class, 'restore']);
         Route::get('/assignments/{assignment}/activity', [ZoomAssignmentController::class, 'activity']);

@@ -46,8 +46,16 @@ const STATUS_BADGE: Record<ProductionStatus, { label: string; className: string 
     className: 'bg-slate-100 text-slate-700 ring-slate-200',
   },
   in_progress: {
-    label: 'جاري الإنتاج (In Progress)',
+    label: 'جاري العمل (In Progress)',
     className: 'bg-blue-50 text-blue-800 ring-blue-200',
+  },
+  processing: {
+    label: 'معالجة (Processing)',
+    className: 'bg-cyan-50 text-cyan-800 ring-cyan-200',
+  },
+  editing: {
+    label: 'مونتاج (Editing)',
+    className: 'bg-indigo-50 text-indigo-800 ring-indigo-200',
   },
   uploaded_to_vimeo: {
     label: 'تم الرفع على Vimeo',
@@ -147,7 +155,7 @@ export function LectureProductionTracker({
   const unfinishedItems = useMemo(
     () =>
       items.filter((i) =>
-        ['pending', 'in_progress', 'needs_attention'].includes(i.status)
+        ['pending', 'in_progress', 'processing', 'editing', 'needs_attention'].includes(i.status)
       ),
     [items]
   );
@@ -300,8 +308,10 @@ export function LectureProductionTracker({
 
   const filterButtons: Array<{ key: string; label: string; count: number }> = [
     { key: 'all', label: 'الكل (All)', count: counts.total },
-    { key: 'pending', label: 'قيد الانتظار (Pending)', count: counts.pending },
-    { key: 'in_progress', label: 'جاري العمل (In Progress)', count: counts.in_progress },
+    { key: 'pending', label: 'قيد الانتظار', count: counts.pending },
+    { key: 'processing', label: 'معالجة (Processing)', count: counts.processing ?? 0 },
+    { key: 'editing', label: 'مونتاج (Editing)', count: counts.editing ?? 0 },
+    { key: 'in_progress', label: 'جاري العمل', count: counts.in_progress },
     { key: 'uploaded_to_vimeo', label: 'على Vimeo', count: counts.uploaded_to_vimeo },
     { key: 'needs_attention', label: 'يحتاج متابعة', count: counts.needs_attention },
     { key: 'completed', label: 'مكتملة', count: counts.completed },
@@ -447,18 +457,44 @@ export function LectureProductionTracker({
               <>
                 {(!item.assigned_to_user_id ||
                   (isNightShift && item.assigned_shift_id !== shiftId)) &&
-                  ['pending', 'in_progress', 'needs_attention'].includes(item.status) && (
+                  ['pending', 'in_progress', 'processing', 'editing', 'needs_attention'].includes(
+                    item.status
+                  ) && (
                     <button
                       type="button"
                       disabled={claiming}
                       onClick={() => void handleClaimSelected([item.id])}
                       className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-navy-800 disabled:opacity-50"
-                      title="بدء الإنتاج / استلام المحاضرة"
+                      title="بدء العمل / استلام المحاضرة"
                     >
                       <Play className="h-3 w-3" />
                       <span>{item.assigned_to_user_id ? 'استكمال' : 'بدء'}</span>
                     </button>
                   )}
+
+                {item.status !== 'processing' && item.status !== 'uploaded_to_vimeo' && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleQuickStatusChange(item, 'processing')}
+                    className="rounded-lg border border-cyan-300 bg-cyan-50 px-2 py-1 text-[11px] font-bold text-cyan-900 hover:bg-cyan-100 disabled:opacity-50"
+                    title="تحديد كـ جاري المعالجة (Processing)"
+                  >
+                    معالجة
+                  </button>
+                )}
+
+                {item.status !== 'editing' && item.status !== 'uploaded_to_vimeo' && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleQuickStatusChange(item, 'editing')}
+                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                    title="تحديد كـ جاري المونتاج (Editing)"
+                  >
+                    مونتاج
+                  </button>
+                )}
 
                 <button
                   type="button"

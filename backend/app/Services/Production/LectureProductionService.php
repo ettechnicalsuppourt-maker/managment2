@@ -5,6 +5,7 @@ namespace App\Services\Production;
 use App\Models\Lecture;
 use App\Models\LectureProduction;
 use App\Models\LectureProductionActivity;
+use App\Models\LectureZoomAssignment;
 use App\Models\Shift;
 use App\Models\ShiftHandover;
 use App\Models\User;
@@ -283,10 +284,24 @@ class LectureProductionService
 
         $pending = $items->where('status', LectureProduction::STATUS_PENDING)->count();
         $inProgress = $items->where('status', LectureProduction::STATUS_IN_PROGRESS)->count();
+        $processing = $items->where('status', LectureProduction::STATUS_PROCESSING)->count();
+        $editing = $items->where('status', LectureProduction::STATUS_EDITING)->count();
         $uploadedToVimeo = $items->where('status', LectureProduction::STATUS_UPLOADED_TO_VIMEO)->count();
         $needsAttention = $items->where('status', LectureProduction::STATUS_NEEDS_ATTENTION)->count();
         $completed = $items->where('status', LectureProduction::STATUS_COMPLETED)->count();
         $assigned = $items->whereNotNull('assigned_to_user_id')->count();
+
+        $targetDate = $operationalDate ?? now()->toDateString();
+        $newMxcImportsCount = Lecture::whereDate('operational_date', $targetDate)->count();
+        $zoomAssignments = LectureZoomAssignment::where(function ($q) use ($targetDate) {
+            $q->whereDate('operational_date', $targetDate)
+                ->orWhereDate('lecture_date', $targetDate);
+        })
+            ->whereIn('status', LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES)
+            ->get();
+        $zoomCreatedCount = $zoomAssignments->count();
+        $zoomSentCount = $zoomAssignments->where('link_sent_to_instructor', true)->count();
+        $zoomNotSentCount = $zoomCreatedCount - $zoomSentCount;
 
         $unfinishedItems = $items
             ->filter(fn (LectureProduction $p) => in_array($p->status, LectureProduction::UNFINISHED_STATUSES, true))
@@ -313,8 +328,14 @@ class LectureProductionService
             'total_uploaded_to_vimeo' => $uploadedToVimeo,
             'total_pending' => $pending,
             'total_in_progress' => $inProgress,
+            'total_processing' => $processing,
+            'total_editing' => $editing,
             'total_needs_attention' => $needsAttention,
             'total_unfinished' => count($unfinishedItems),
+            'new_mxc_imports_count' => $newMxcImportsCount,
+            'zoom_created_count' => $zoomCreatedCount,
+            'zoom_sent_count' => $zoomSentCount,
+            'zoom_not_sent_count' => $zoomNotSentCount,
             'unfinished_items' => $unfinishedItems,
         ];
     }
@@ -372,7 +393,21 @@ class LectureProductionService
                 ->values()
                 ->all();
 
-            // 3. Newly uploaded Vimeo events by Night Shift that have NOT already been reported
+            // 3. Actively worked on by Overnight Shift (processing / editing / in_progress / needs_attention — NOT uploaded to Vimeo)
+            $nightWorkedOn = $allRelevant
+                ->filter(function (LectureProduction $p) use ($shift) {
+                    if (! in_array($p->status, array_merge(LectureProduction::ACTIVE_WORK_STATUSES, [LectureProduction::STATUS_NEEDS_ATTENTION]), true)) {
+                        return false;
+                    }
+
+                    return (int) $p->assigned_shift_id === (int) $shift->id
+                        || (int) ($p->assignedTo?->assigned_shift_id ?? 0) === (int) $shift->id;
+                })
+                ->map(fn (LectureProduction $p) => $this->formatForReport($p))
+                ->values()
+                ->all();
+
+            // 4. Newly uploaded Vimeo events by Night Shift that have NOT already been reported
             $nightUploadEvents = $unreportedUploadActivities
                 ->filter(function (LectureProductionActivity $act) use ($shift) {
                     $p = $act->production;
@@ -390,6 +425,7 @@ class LectureProductionService
             return [
                 'shift_type' => 'night',
                 'submitted_to_production' => $submittedToday,
+                'worked_on' => $nightWorkedOn,
                 'remaining_from_previous' => $remainingUnfinished,
                 'completed_uploads' => $nightUploadEvents->map(fn (LectureProductionActivity $a) => $this->formatActivityForReport($a))->all(),
                 'reportable_activity_ids' => $nightUploadEvents->pluck('id')->all(),
@@ -411,21 +447,21 @@ class LectureProductionService
             })
             ->values();
 
-        $unreportedUploadProdIds = $eveningUploadEvents->pluck('lecture_production_id')->flip()->all();
-
+        // STRICT ACTIVITY-BASED RULE:
+        // "المحاضرات التي تم العمل عليها" includes ONLY lectures actively in processing/editing/in_progress/needs_attention
+        // worked on by Evening Shift. It NEVER duplicates lectures already uploaded to Vimeo or completed,
+        // and NEVER includes untouched pending lectures.
         $workedOn = $allRelevant
-            ->filter(function (LectureProduction $p) use ($shift, $reportDate, $unreportedUploadProdIds) {
-                if ($p->assigned_to_user_id === null || $p->status === LectureProduction::STATUS_PENDING) {
+            ->filter(function (LectureProduction $p) use ($shift) {
+                if (! in_array($p->status, array_merge(LectureProduction::ACTIVE_WORK_STATUSES, [LectureProduction::STATUS_NEEDS_ATTENTION]), true)) {
                     return false;
                 }
-                // Include unfinished in-progress/attention items worked on by Evening Shift OR items with newly unreported uploads
-                if (in_array($p->status, [LectureProduction::STATUS_IN_PROGRESS, LectureProduction::STATUS_NEEDS_ATTENTION], true)) {
-                    return (int) $p->assigned_shift_id === (int) $shift->id
-                        || (int) ($p->assignedTo?->assigned_shift_id ?? 0) === (int) $shift->id;
+                if ($p->assigned_to_user_id === null) {
+                    return false;
                 }
 
-                return isset($unreportedUploadProdIds[$p->id])
-                    && ($p->uploaded_at?->format('Y-m-d') === $reportDate || $p->operational_date?->format('Y-m-d') === $reportDate);
+                return (int) $p->assigned_shift_id === (int) $shift->id
+                    || (int) ($p->assignedTo?->assigned_shift_id ?? 0) === (int) $shift->id;
             })
             ->map(fn (LectureProduction $p) => $this->formatForReport($p))
             ->values()

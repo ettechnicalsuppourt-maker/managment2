@@ -17,6 +17,7 @@ class LectureZoomActivity extends Model
     public const ACTION_ROOM_CHANGED = 'room_changed';
     public const ACTION_CANCELLED = 'cancelled';
     public const ACTION_RESTORED = 'restored';
+    public const ACTION_LINK_SENT = 'link_sent_to_instructor';
     public const ACTION_ROLLBACK = 'rollback';
 
     protected $fillable = [
@@ -75,6 +76,7 @@ class LectureZoomActivity extends Model
             self::ACTION_ROOM_CHANGED => 'تغيير رقم روم Zoom',
             self::ACTION_CANCELLED => 'إلغاء اجتماع Zoom',
             self::ACTION_RESTORED => 'استعادة تعيين Zoom',
+            self::ACTION_LINK_SENT => 'تأكيد إرسال رابط Zoom للمحاضر',
             self::ACTION_ROLLBACK => 'تراجع عن إجراء Zoom (Rollback)',
             default => $action,
         };

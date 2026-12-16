@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { LectureProductionTracker } from '../components/LectureProductionTracker';
+import { MorningHandoverReviewCard } from '../components/MorningHandoverReviewCard';
 import { MxcLectureImporter } from '../components/MxcLectureImporter';
 import { ShiftActivitiesPanel } from '../components/ShiftActivitiesPanel';
 import { ZoomLinksManager } from '../components/ZoomLinksManager';
@@ -390,6 +391,7 @@ export function TeamLeaderDashboard() {
   const { shift, summary, tasks } = dashboard;
   const isNightShift = shift.is_overnight || shift.code === 'night';
   const isEveningShift = shift.code === 'evening';
+  const isMorningShift = shift.code === 'morning';
   const importedLectures = dashboard.imported_lectures ?? [];
 
   return (
@@ -527,6 +529,11 @@ export function TeamLeaderDashboard() {
         </div>
       </div>
 
+      {/* Morning Shift: Previous Overnight Operational Handover Review */}
+      {isMorningShift && (
+        <MorningHandoverReviewCard operationalDate={dashboard.operational_date} />
+      )}
+
       {/* Night Shift MXC Screenshot-Based Lecture Import */}
       {isNightShift && (
         <MxcLectureImporter
@@ -534,6 +541,7 @@ export function TeamLeaderDashboard() {
           operationalDate={dashboard.operational_date}
           isAdmin={isAdmin}
           importedLectures={importedLectures}
+          refreshSignal={productionRefreshKey}
           onLecturesChanged={(nextLectures) => {
             setDashboard((prev) =>
               prev
@@ -574,6 +582,7 @@ export function TeamLeaderDashboard() {
           isAdmin={isAdmin}
           refreshSignal={productionRefreshKey}
           onQueueMutated={() => {
+            setProductionRefreshKey((k) => k + 1);
             void fetchDashboard({ date: dashboard.operational_date, shift_id: selectedShiftId });
           }}
         />

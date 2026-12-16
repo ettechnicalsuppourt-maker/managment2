@@ -69,7 +69,7 @@ class LectureProductionController extends Controller
         }
 
         $items = $query
-            ->orderByRaw("CASE status WHEN 'needs_attention' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'pending' THEN 3 WHEN 'uploaded_to_vimeo' THEN 4 WHEN 'completed' THEN 5 ELSE 6 END")
+            ->orderByRaw("CASE status WHEN 'needs_attention' THEN 1 WHEN 'editing' THEN 2 WHEN 'processing' THEN 3 WHEN 'in_progress' THEN 4 WHEN 'pending' THEN 5 WHEN 'uploaded_to_vimeo' THEN 6 WHEN 'completed' THEN 7 ELSE 8 END")
             ->orderByDesc('operational_date')
             ->orderBy('id')
             ->get();
@@ -80,6 +80,8 @@ class LectureProductionController extends Controller
             'total' => $allItems->count(),
             'pending' => $allItems->where('status', LectureProduction::STATUS_PENDING)->count(),
             'in_progress' => $allItems->where('status', LectureProduction::STATUS_IN_PROGRESS)->count(),
+            'processing' => $allItems->where('status', LectureProduction::STATUS_PROCESSING)->count(),
+            'editing' => $allItems->where('status', LectureProduction::STATUS_EDITING)->count(),
             'uploaded_to_vimeo' => $allItems->where('status', LectureProduction::STATUS_UPLOADED_TO_VIMEO)->count(),
             'needs_attention' => $allItems->where('status', LectureProduction::STATUS_NEEDS_ATTENTION)->count(),
             'completed' => $allItems->where('status', LectureProduction::STATUS_COMPLETED)->count(),
@@ -403,7 +405,7 @@ class LectureProductionController extends Controller
         }
 
         $validated = $request->validate([
-            'status' => ['required', 'in:pending,in_progress,uploaded_to_vimeo,needs_attention,completed'],
+            'status' => ['required', 'in:pending,in_progress,processing,editing,uploaded_to_vimeo,needs_attention,completed'],
             'vimeo_url' => ['nullable', 'string', 'max:500'],
             'production_notes' => ['nullable', 'string', 'max:2000'],
         ]);
@@ -457,7 +459,7 @@ class LectureProductionController extends Controller
 
             $locked->status = $newStatus;
 
-            if ($newStatus === LectureProduction::STATUS_IN_PROGRESS) {
+            if (in_array($newStatus, LectureProduction::ACTIVE_WORK_STATUSES, true)) {
                 $locked->assigned_to_user_id = $user->id;
                 $locked->assigned_shift_id = $shift?->id ?? $user->assigned_shift_id;
                 if ($locked->production_started_at === null) {
@@ -480,6 +482,11 @@ class LectureProductionController extends Controller
             } elseif ($newStatus === LectureProduction::STATUS_PENDING && $isAdmin) {
                 $locked->assigned_to_user_id = null;
                 $locked->assigned_shift_id = null;
+            }
+
+            if ($newStatus !== LectureProduction::STATUS_COMPLETED) {
+                $locked->completed_by_user_id = null;
+                $locked->completed_at = null;
             }
 
             $locked->save();
@@ -615,10 +622,11 @@ class LectureProductionController extends Controller
 
     /**
      * Get live Shift Handover summary + latest saved handover from previous shift.
+     * Accessible read-only to Morning Shift as well so Morning Shift receives Overnight handover!
      */
     public function handoverShow(Request $request): JsonResponse
     {
-        [$shift, $error] = $this->resolveAuthorizedProductionShift($request);
+        [$shift, $error] = $this->resolveAuthorizedProductionShift($request, allowMorningRead: true);
         if ($error !== null) {
             return $error;
         }
@@ -696,7 +704,7 @@ class LectureProductionController extends Controller
      *
      * @return array{0: ?Shift, 1: ?JsonResponse}
      */
-    private function resolveAuthorizedProductionShift(Request $request, bool $nightOnly = false): array
+    private function resolveAuthorizedProductionShift(Request $request, bool $nightOnly = false, bool $allowMorningRead = false): array
     {
         $user = $request->user();
         $requestedShiftId = $request->input('shift_id') ?? $request->query('shift_id');
@@ -720,11 +728,16 @@ class LectureProductionController extends Controller
 
         $isNight = $shift->is_overnight || $shift->code === 'night';
         $isEvening = $shift->code === 'evening';
+        $isMorning = $shift->code === 'morning';
 
         if ($nightOnly && ! $isNight) {
             return [null, response()->json([
                 'message' => 'رفع المحاضرات إلى قائمة الإنتاج مخصص للشيفت الليلي فقط.',
             ], 403)];
+        }
+
+        if ($allowMorningRead && $isMorning) {
+            return [$shift, null];
         }
 
         if (! $isNight && ! $isEvening) {

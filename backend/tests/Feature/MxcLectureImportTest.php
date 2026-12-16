@@ -464,7 +464,7 @@ class MxcLectureImportTest extends TestCase
 
         $batch2Res = $this->actingAs($nightLead, 'sanctum')
             ->post('/api/mxc/extract', [
-                'operational_date' => '2026-12-16',
+                'operational_date' => '2026-12-15',
                 'screenshots' => [UploadedFile::fake()->image('batch2.png', 1024, 505)],
             ], ['Accept' => 'application/json'])
             ->assertOk();

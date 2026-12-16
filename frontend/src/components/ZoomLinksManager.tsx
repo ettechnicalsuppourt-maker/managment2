@@ -9,6 +9,7 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Send,
   Video,
   X,
 } from 'lucide-react';
@@ -62,6 +63,7 @@ export function ZoomLinksManager({
   const [selectedRoom, setSelectedRoom] = useState<number>(0);
   const [meetingUrl, setMeetingUrl] = useState('');
   const [assignStatus, setAssignStatus] = useState<'created' | 'needs_update'>('created');
+  const [instructorContact, setInstructorContact] = useState('');
   const [assignNotes, setAssignNotes] = useState('');
   const [savingAssign, setSavingAssign] = useState(false);
   const [conflictInfo, setConflictInfo] = useState<{
@@ -100,6 +102,7 @@ export function ZoomLinksManager({
     const firstAvailable = data?.rooms.find((r) => !r.is_occupied)?.room_number ?? 0;
     setSelectedRoom(row.zoom_room_number !== null ? row.zoom_room_number : firstAvailable);
     setMeetingUrl(row.meeting_url || '');
+    setInstructorContact(row.instructor_contact || '');
     setAssignStatus(row.status === 'needs_update' ? 'needs_update' : 'created');
     setAssignNotes(row.notes || '');
     setConflictInfo(null);
@@ -107,18 +110,16 @@ export function ZoomLinksManager({
 
   const handleSaveAssign = async () => {
     if (!assignTarget) return;
-    if (!meetingUrl.trim()) {
-      toast('يرجى لصق رابط اجتماع Zoom الفعلي أولاً.', 'error');
-      return;
-    }
 
     setSavingAssign(true);
     setConflictInfo(null);
     try {
       const res = await api.assignZoomLink(assignTarget.lecture_id, {
         zoom_room_number: selectedRoom,
-        meeting_url: meetingUrl.trim(),
+        meeting_url: meetingUrl.trim() || undefined,
         status: assignStatus,
+        instructor_name: assignTarget.instructor_name || undefined,
+        instructor_contact: instructorContact.trim() || undefined,
         notes: assignNotes.trim() || undefined,
       });
       toast(res.message, 'success');
@@ -138,6 +139,27 @@ export function ZoomLinksManager({
       toast(typedErr.message || 'تعذر حفظ تعيين Zoom.', 'error');
     } finally {
       setSavingAssign(false);
+    }
+  };
+
+  const handleMarkSentToInstructor = async (row: ZoomLectureRow) => {
+    if (!row.assignment_id) return;
+    setBusyAssignmentId(row.assignment_id);
+    try {
+      const res = await api.markZoomSentToInstructor(row.assignment_id, {
+        instructor_name: row.instructor_name || undefined,
+        instructor_contact: row.instructor_contact || undefined,
+      });
+      toast(res.message, 'success');
+      await fetchZoomDashboard();
+      onZoomChanged?.();
+    } catch (err) {
+      toast(
+        err instanceof ApiError ? err.message : 'تعذر تأكيد إرسال الرابط للمحاضر.',
+        'error'
+      );
+    } finally {
+      setBusyAssignmentId(null);
     }
   };
 
@@ -276,12 +298,18 @@ export function ZoomLinksManager({
                     <span
                       className={cn(
                         'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
-                        room.is_occupied
+                        room.assignments_count >= 2
+                          ? 'bg-red-100 text-red-800'
+                          : room.is_occupied
                           ? 'bg-blue-100 text-blue-800'
                           : 'bg-emerald-100 text-emerald-800'
                       )}
                     >
-                      {room.is_occupied ? `مشغول (${room.assignments_count})` : 'متاح'}
+                      {room.assignments_count >= 2
+                        ? 'ممتلئ (2/2)'
+                        : room.is_occupied
+                        ? `1/2 مشغول`
+                        : 'متاح (0/2)'}
                     </span>
                   </div>
                   {room.assignments.length > 0 ? (
@@ -372,6 +400,15 @@ export function ZoomLinksManager({
                         >
                           {badge.label}
                         </span>
+                        {row.notification_state === 'sent_to_instructor' ? (
+                          <div className="mt-1 text-[10px] font-bold text-emerald-700">
+                            ✓ تم الإرسال للمحاضر
+                          </div>
+                        ) : row.notification_state === 'created_not_sent' ? (
+                          <div className="mt-1 text-[10px] font-bold text-amber-700">
+                            لم يُرسل للمحاضر بعد
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-3 py-3">
                         {row.zoom_room_number !== null ? (
@@ -423,6 +460,20 @@ export function ZoomLinksManager({
                                 <Link2 className="h-3 w-3" />
                                 <span>{row.assignment_id ? 'تعديل' : 'تعيين Zoom'}</span>
                               </button>
+
+                              {row.assignment_id &&
+                                row.notification_state === 'created_not_sent' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleMarkSentToInstructor(row)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                    title="تأكيد إرسال رابط Zoom للمحاضر"
+                                  >
+                                    <Send className="h-3 w-3" />
+                                    <span>تم الإرسال للمحاضر</span>
+                                  </button>
+                                )}
 
                               {row.assignment_id && row.status !== 'cancelled' && (
                                 <button
@@ -484,7 +535,7 @@ export function ZoomLinksManager({
             <div className="flex items-center justify-between border-b border-slate-200 bg-navy-900 px-5 py-4 text-white rounded-t-2xl">
               <div>
                 <h3 className="text-sm font-extrabold">
-                  تعيين روم Zoom وحفظ الرابط – Assign Zoom Room
+                  تعيين روم Zoom – Assign Zoom Room
                 </h3>
                 <p className="text-xs text-sky-200" dir="ltr">
                   {assignTarget.display_course_title} • {assignTarget.start_time} – {assignTarget.end_time}
@@ -570,15 +621,28 @@ export function ZoomLinksManager({
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  رابط اجتماع Zoom الفعلي (Meeting URL) *
+                  رابط اجتماع Zoom (اختياري – Meeting URL)
                 </label>
                 <input
                   type="url"
                   dir="ltr"
                   value={meetingUrl}
                   onChange={(e) => setMeetingUrl(e.target.value)}
-                  placeholder="https://us06web.zoom.us/j/1234567890"
+                  placeholder="https://us06web.zoom.us/j/1234567890 (اختياري)"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-navy-700"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  بريد أو وسيلة تواصل المحاضر (اختياري)
+                </label>
+                <input
+                  type="text"
+                  value={instructorContact}
+                  onChange={(e) => setInstructorContact(e.target.value)}
+                  placeholder="مثال: instructor@email.com أو رقم واتساب"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-navy-700"
                 />
               </div>
 

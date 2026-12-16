@@ -190,7 +190,7 @@ class ShiftReportGeneratorService
             $lines[] = 'إجمالي المحاضرات التي تمت إضافتها بنجاح: '.count($importedLectures);
         }
 
-        // Night Shift Confirmed Zoom Links & Pending Zoom Links
+        // Night Shift Confirmed Zoom Links, Sent Links, Unsent Links & Pending Zoom Links
         $confirmedZoom = $zoomReportData['confirmed_links'] ?? [];
         if (count($confirmedZoom) > 0) {
             $lines[] = '';
@@ -202,6 +202,35 @@ class ShiftReportGeneratorService
                 $lec = trim((string) ($z['lecture_number'] ?? ''));
                 $label = $lec !== '' ? "{$course} - {$lec}" : $course;
                 $lines[] = "ZOOM ({$room}) 👉 {$label}";
+            }
+        }
+
+        $sentZoom = $zoomReportData['sent_links'] ?? [];
+        if (count($sentZoom) > 0) {
+            $lines[] = '';
+            $lines[] = '*روابط Zoom التي تم إرسالها للمحاضرين:*';
+            $lines[] = '';
+            foreach ($sentZoom as $z) {
+                $room = $z['zoom_room_number'];
+                $course = trim((string) ($z['course_title'] ?? ''));
+                $lec = trim((string) ($z['lecture_number'] ?? ''));
+                $inst = trim((string) ($z['instructor_name'] ?? ''));
+                $label = implode(' – ', array_values(array_filter([$course, $lec, $inst])));
+                $lines[] = "- ZOOM ({$room}) – {$label}";
+            }
+        }
+
+        $unsentZoom = $zoomReportData['unsent_links'] ?? [];
+        if (count($unsentZoom) > 0) {
+            $lines[] = '';
+            $lines[] = '*روابط Zoom التي لم يتم إرسالها بعد:*';
+            $lines[] = '';
+            foreach ($unsentZoom as $z) {
+                $room = $z['zoom_room_number'];
+                $course = trim((string) ($z['course_title'] ?? ''));
+                $lec = trim((string) ($z['lecture_number'] ?? ''));
+                $label = $lec !== '' ? "{$course} - {$lec}" : $course;
+                $lines[] = "- ZOOM ({$room}) – {$label}";
             }
         }
 
@@ -232,6 +261,26 @@ class ShiftReportGeneratorService
                         trim((string) ($item['course_title'] ?? '')),
                         trim((string) ($item['lecture_number'] ?? '')),
                         trim((string) ($item['instructor_name'] ?? '')),
+                    ], fn ($p) => $p !== ''));
+                    $lines[] = '- '.implode(' – ', $parts);
+                }
+            }
+
+            $nightWorkedOn = $productionReportData['worked_on'] ?? [];
+            if (count($nightWorkedOn) > 0) {
+                $lines[] = '';
+                $lines[] = 'المحاضرات التي تم العمل عليها:';
+                $lines[] = '';
+                foreach ($nightWorkedOn as $item) {
+                    $stageTag = match ($item['status'] ?? '') {
+                        'editing' => '(مونتاج)',
+                        'processing' => '(معالجة)',
+                        default => '',
+                    };
+                    $parts = array_values(array_filter([
+                        trim((string) ($item['course_title'] ?? '')),
+                        trim((string) ($item['lecture_number'] ?? '')),
+                        $stageTag,
                     ], fn ($p) => $p !== ''));
                     $lines[] = '- '.implode(' – ', $parts);
                 }
@@ -276,9 +325,15 @@ class ShiftReportGeneratorService
                 $lines[] = 'المحاضرات التي تم العمل عليها:';
                 $lines[] = '';
                 foreach ($workedOn as $item) {
+                    $stageTag = match ($item['status'] ?? '') {
+                        'editing' => '(مونتاج)',
+                        'processing' => '(معالجة)',
+                        default => '',
+                    };
                     $parts = array_values(array_filter([
                         trim((string) ($item['course_title'] ?? '')),
                         trim((string) ($item['lecture_number'] ?? '')),
+                        $stageTag,
                         trim((string) ($item['employee_name'] ?? '')),
                     ], fn ($p) => $p !== ''));
                     $lines[] = '- '.implode(' – ', $parts);

@@ -66,7 +66,7 @@ class AdminProductionController extends Controller
     {
         $validated = $request->validate([
             'assigned_to_user_id' => ['nullable', 'integer', 'exists:users,id'],
-            'status' => ['nullable', 'in:pending,in_progress,uploaded_to_vimeo,needs_attention,completed'],
+            'status' => ['nullable', 'in:pending,in_progress,processing,editing,uploaded_to_vimeo,needs_attention,completed'],
             'production_notes' => ['nullable', 'string', 'max:2000'],
         ]);
 

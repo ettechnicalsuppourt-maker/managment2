@@ -299,7 +299,7 @@ export function buildLiveArabicReport(params: {
     lines.push(`إجمالي المحاضرات التي تمت إضافتها بنجاح: ${importedLectures.length}`);
   }
 
-  // Night Shift Confirmed & Pending Zoom Links
+  // Night Shift Confirmed, Sent, Unsent & Pending Zoom Links
   const confirmedZoom = zoomReportData?.confirmed_links ?? [];
   if (confirmedZoom.length > 0) {
     lines.push('');
@@ -308,6 +308,28 @@ export function buildLiveArabicReport(params: {
     confirmedZoom.forEach((z) => {
       const label = z.lecture_number ? `${z.course_title} - ${z.lecture_number}` : z.course_title;
       lines.push(`ZOOM (${z.zoom_room_number}) 👉 ${label}`);
+    });
+  }
+
+  const sentZoom = zoomReportData?.sent_links ?? [];
+  if (sentZoom.length > 0) {
+    lines.push('');
+    lines.push('*روابط Zoom التي تم إرسالها للمحاضرين:*');
+    lines.push('');
+    sentZoom.forEach((z) => {
+      const label = [z.course_title, z.lecture_number, z.instructor_name].filter(Boolean).join(' – ');
+      lines.push(`- ZOOM (${z.zoom_room_number}) – ${label}`);
+    });
+  }
+
+  const unsentZoom = zoomReportData?.unsent_links ?? [];
+  if (unsentZoom.length > 0) {
+    lines.push('');
+    lines.push('*روابط Zoom التي لم يتم إرسالها بعد:*');
+    lines.push('');
+    unsentZoom.forEach((z) => {
+      const label = z.lecture_number ? `${z.course_title} - ${z.lecture_number}` : z.course_title;
+      lines.push(`- ZOOM (${z.zoom_room_number}) – ${label}`);
     });
   }
 
@@ -331,6 +353,19 @@ export function buildLiveArabicReport(params: {
       lines.push('');
       submitted.forEach((item) => {
         const parts = [item.course_title, item.lecture_number, item.instructor_name].filter(Boolean);
+        lines.push(`- ${parts.join(' – ')}`);
+      });
+    }
+
+    const nightWorkedOn = productionReportData.worked_on ?? [];
+    if (nightWorkedOn.length > 0) {
+      lines.push('');
+      lines.push('المحاضرات التي تم العمل عليها:');
+      lines.push('');
+      nightWorkedOn.forEach((item) => {
+        const tag =
+          item.status === 'editing' ? '(مونتاج)' : item.status === 'processing' ? '(معالجة)' : '';
+        const parts = [item.course_title, item.lecture_number, tag].filter(Boolean);
         lines.push(`- ${parts.join(' – ')}`);
       });
     }
@@ -364,7 +399,11 @@ export function buildLiveArabicReport(params: {
       lines.push('المحاضرات التي تم العمل عليها:');
       lines.push('');
       workedOn.forEach((item) => {
-        const parts = [item.course_title, item.lecture_number, item.employee_name].filter(Boolean);
+        const tag =
+          item.status === 'editing' ? '(مونتاج)' : item.status === 'processing' ? '(معالجة)' : '';
+        const parts = [item.course_title, item.lecture_number, tag, item.employee_name].filter(
+          Boolean
+        );
         lines.push(`- ${parts.join(' – ')}`);
       });
     }

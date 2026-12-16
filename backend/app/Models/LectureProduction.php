@@ -12,6 +12,8 @@ class LectureProduction extends Model
 
     public const STATUS_PENDING = 'pending';
     public const STATUS_IN_PROGRESS = 'in_progress';
+    public const STATUS_PROCESSING = 'processing';
+    public const STATUS_EDITING = 'editing';
     public const STATUS_UPLOADED_TO_VIMEO = 'uploaded_to_vimeo';
     public const STATUS_NEEDS_ATTENTION = 'needs_attention';
     public const STATUS_COMPLETED = 'completed';
@@ -19,14 +21,24 @@ class LectureProduction extends Model
     public const ALL_STATUSES = [
         self::STATUS_PENDING,
         self::STATUS_IN_PROGRESS,
+        self::STATUS_PROCESSING,
+        self::STATUS_EDITING,
         self::STATUS_UPLOADED_TO_VIMEO,
         self::STATUS_NEEDS_ATTENTION,
         self::STATUS_COMPLETED,
     ];
 
+    public const ACTIVE_WORK_STATUSES = [
+        self::STATUS_IN_PROGRESS,
+        self::STATUS_PROCESSING,
+        self::STATUS_EDITING,
+    ];
+
     public const UNFINISHED_STATUSES = [
         self::STATUS_PENDING,
         self::STATUS_IN_PROGRESS,
+        self::STATUS_PROCESSING,
+        self::STATUS_EDITING,
         self::STATUS_NEEDS_ATTENTION,
     ];
 
@@ -149,6 +161,8 @@ class LectureProduction extends Model
         return match ($status) {
             self::STATUS_PENDING => 'قيد الانتظار (Pending)',
             self::STATUS_IN_PROGRESS => 'جاري العمل (In Progress)',
+            self::STATUS_PROCESSING => 'معالجة (Processing)',
+            self::STATUS_EDITING => 'مونتاج (Editing)',
             self::STATUS_UPLOADED_TO_VIMEO => 'تم الرفع على Vimeo',
             self::STATUS_NEEDS_ATTENTION => 'يحتاج متابعة (Needs Attention)',
             self::STATUS_COMPLETED => 'مكتملة (Completed)',

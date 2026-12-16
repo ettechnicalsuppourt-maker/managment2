@@ -13,45 +13,17 @@ export function BrandLogo({ variant = 'dark', compact = false, className }: Bran
     <div className={cn('flex items-center gap-3 select-none', className)}>
       <div
         className={cn(
-          'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-sm',
+          'flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm',
           isLight
-            ? 'bg-white/15 ring-1 ring-white/25'
-            : 'bg-navy-900 ring-1 ring-navy-800/40'
+            ? 'bg-navy-950 ring-1 ring-white/25'
+            : 'bg-navy-950 ring-1 ring-navy-800/40'
         )}
       >
-        <svg
-          viewBox="0 0 36 36"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="h-6 w-6"
-          aria-hidden="true"
-        >
-          <rect
-            x="4"
-            y="6"
-            width="28"
-            height="4.5"
-            rx="2.25"
-            fill={isLight ? '#FFFFFF' : '#FFFFFF'}
-          />
-          <rect
-            x="4"
-            y="15.75"
-            width="20"
-            height="4.5"
-            rx="2.25"
-            fill="#60A5FA"
-          />
-          <rect
-            x="4"
-            y="25.5"
-            width="28"
-            height="4.5"
-            rx="2.25"
-            fill={isLight ? '#FFFFFF' : '#FFFFFF'}
-          />
-          <circle cx="29.5" cy="18" r="2.75" fill="#38BDF8" />
-        </svg>
+        <img
+          src="/logo.jpg"
+          alt="Tech Support Management – Engineering Tracks"
+          className="h-full w-full object-cover"
+        />
       </div>
       {!compact && (
         <div className="flex flex-col leading-tight">
@@ -62,7 +34,7 @@ export function BrandLogo({ variant = 'dark', compact = false, className }: Bran
             )}
             dir="ltr"
           >
-            Engineering Tracks
+            Tech Support Management
           </span>
           <span
             className={cn(
@@ -70,7 +42,7 @@ export function BrandLogo({ variant = 'dark', compact = false, className }: Bran
               isLight ? 'text-blue-200' : 'text-slate-500'
             )}
           >
-            إدارة الشيفتات والمهام اليومية
+            Engineering Tracks • إدارة الشيفتات والمهام اليومية
           </span>
         </div>
       )}

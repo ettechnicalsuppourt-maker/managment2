@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -20,7 +20,9 @@ import {
 import { api, ApiError } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { cn, formatArabicTime } from '../lib/utils';
+import { DailyClosureDashboard } from './DailyClosureDashboard';
 import type {
+  DailyClosureStatus,
   ExtractedLectureCard,
   ImportedLecture,
   MxcImportSummary,
@@ -44,6 +46,7 @@ interface MxcLectureImporterProps {
   operationalDate: string;
   isAdmin: boolean;
   importedLectures: ImportedLecture[];
+  refreshSignal?: number;
   onLecturesChanged: (lectures: ImportedLecture[]) => void;
   onProductionChanged?: () => void;
 }
@@ -53,10 +56,15 @@ export function MxcLectureImporter({
   operationalDate,
   isAdmin,
   importedLectures,
+  refreshSignal = 0,
   onLecturesChanged,
   onProductionChanged,
 }: MxcLectureImporterProps) {
   const { toast } = useToast();
+
+  // Strict Daily Lecture Closure gate state
+  const [closureStatus, setClosureStatus] = useState<DailyClosureStatus | null>(null);
+  const [loadingClosure, setLoadingClosure] = useState(true);
 
   // Screenshot upload queue
   const [screenshots, setScreenshots] = useState<QueuedScreenshot[]>([]);
@@ -88,6 +96,24 @@ export function MxcLectureImporter({
     setFallbackDate(operationalDate);
   }, [operationalDate]);
 
+  const fetchClosureStatus = useCallback(async () => {
+    setLoadingClosure(true);
+    try {
+      const res = await api.getMxcClosureStatus(operationalDate, isAdmin ? shiftId : undefined);
+      setClosureStatus(res.closure);
+    } catch {
+      // Keep previous closure state if transient error
+    } finally {
+      setLoadingClosure(false);
+    }
+  }, [operationalDate, isAdmin, shiftId]);
+
+  useEffect(() => {
+    void fetchClosureStatus();
+  }, [fetchClosureStatus, refreshSignal]);
+
+  const isImportLocked = closureStatus !== null && !closureStatus.can_import;
+
   // Clean up object URLs on unmount
   useEffect(() => {
     return () => {
@@ -97,6 +123,15 @@ export function MxcLectureImporter({
   }, []);
 
   const addFilesToQueue = (files: FileList | File[]) => {
+    if (isImportLocked) {
+      toast(
+        closureStatus?.blocking_reason ||
+          'استيراد محاضرات يوم جديد محجوب حتى إغلاق 100% من محاضرات اليوم التشغيلي السابق.',
+        'error'
+      );
+      return;
+    }
+
     const validFiles = Array.from(files).filter((f) =>
       ['image/png', 'image/jpeg', 'image/webp'].includes(f.type) ||
       /\.(png|jpe?g|webp)$/i.test(f.name)
@@ -147,6 +182,15 @@ export function MxcLectureImporter({
   };
 
   const handleExtractLectures = async () => {
+    if (isImportLocked) {
+      toast(
+        closureStatus?.blocking_reason ||
+          'استيراد محاضرات يوم جديد محجوب حتى إغلاق 100% من محاضرات اليوم التشغيلي السابق.',
+        'error'
+      );
+      return;
+    }
+
     if (screenshots.length === 0) {
       toast('يرجى رفع لقطة شاشة واحدة على الأقل قبل الاستخراج.', 'error');
       return;
@@ -200,6 +244,9 @@ export function MxcLectureImporter({
         err instanceof ApiError ? err.message : 'تعذر تحليل لقطات شاشة MXC.',
         'error'
       );
+      if (err instanceof ApiError && err.status === 409) {
+        void fetchClosureStatus();
+      }
     } finally {
       setExtracting(false);
     }
@@ -278,6 +325,15 @@ export function MxcLectureImporter({
   };
 
   const handleImportSelected = async (submitToProduction = false) => {
+    if (isImportLocked) {
+      toast(
+        closureStatus?.blocking_reason ||
+          'استيراد محاضرات يوم جديد محجوب حتى إغلاق 100% من محاضرات اليوم التشغيلي السابق.',
+        'error'
+      );
+      return;
+    }
+
     if (selectedRows.length === 0) {
       toast('يرجى تحديد محاضرة واحدة على الأقل للاستيراد.', 'error');
       return;
@@ -336,6 +392,9 @@ export function MxcLectureImporter({
         err instanceof ApiError ? err.message : 'تعذر حفظ المحاضرات المحددة في قاعدة البيانات.',
         'error'
       );
+      if (err instanceof ApiError && err.status === 409) {
+        void fetchClosureStatus();
+      }
     } finally {
       setImporting(false);
     }
@@ -428,8 +487,20 @@ export function MxcLectureImporter({
       </div>
 
       <div className="space-y-5 p-5">
+        {/* Strict Daily Lecture Closure Dashboard & Gate */}
+        <DailyClosureDashboard
+          closure={closureStatus}
+          loading={loadingClosure}
+          shiftId={shiftId}
+          onRefresh={() => void fetchClosureStatus()}
+          onLectureUpdated={() => {
+            void fetchClosureStatus();
+            onProductionChanged?.();
+          }}
+        />
+
         {/* Upload Controls + Operational Date Fallback */}
-        <div className="grid gap-4 lg:grid-cols-12">
+        <div className={cn('grid gap-4 lg:grid-cols-12', isImportLocked && 'pointer-events-none opacity-55 select-none')}>
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -487,8 +558,9 @@ export function MxcLectureImporter({
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
+                disabled={isImportLocked}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border border-navy-800 bg-white px-4 py-2 text-xs font-bold text-navy-900 shadow-xs transition hover:bg-navy-50"
+                className="inline-flex items-center gap-2 rounded-xl border border-navy-800 bg-white px-4 py-2 text-xs font-bold text-navy-900 shadow-xs transition hover:bg-navy-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Upload className="h-4 w-4" />
                 <span>رفع لقطة شاشة (Upload Screenshot)</span>
@@ -496,7 +568,7 @@ export function MxcLectureImporter({
 
               <button
                 type="button"
-                disabled={extracting || screenshots.length === 0}
+                disabled={isImportLocked || extracting || screenshots.length === 0}
                 onClick={() => void handleExtractLectures()}
                 className="inline-flex items-center gap-2 rounded-xl bg-navy-900 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-navy-800 disabled:cursor-not-allowed disabled:opacity-50"
               >

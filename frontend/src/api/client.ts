@@ -1,6 +1,7 @@
 import type {
   AdminAnalytics,
   AdminTask,
+  DailyClosureStatus,
   DashboardResponse,
   DashboardSummary,
   HandoverSummary,
@@ -230,6 +231,14 @@ export const api = {
     }),
 
   // Night Shift MXC Screenshot Lecture Import
+  getMxcClosureStatus: (date?: string, shiftId?: number) => {
+    const qs = new URLSearchParams();
+    if (date) qs.set('date', date);
+    if (shiftId) qs.set('shift_id', String(shiftId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ closure: DailyClosureStatus }>(`/mxc/closure-status${suffix}`);
+  },
+
   getMxcLectures: (params?: { date?: string; shift_id?: number }) => {
     const qs = new URLSearchParams();
     if (params?.date) qs.set('date', params.date);
@@ -720,8 +729,10 @@ export const api = {
     lectureId: number,
     payload: {
       zoom_room_number: number;
-      meeting_url: string;
+      meeting_url?: string;
       status?: 'created' | 'needs_update';
+      instructor_name?: string;
+      instructor_contact?: string;
       notes?: string;
     }
   ) => {
@@ -758,6 +769,15 @@ export const api = {
     request<{ message: string }>(`/zoom/assignments/${assignmentId}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ notes }),
+    }),
+
+  markZoomSentToInstructor: (
+    assignmentId: number,
+    payload?: { instructor_name?: string; instructor_contact?: string; notes?: string }
+  ) =>
+    request<{ message: string }>(`/zoom/assignments/${assignmentId}/mark-sent`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
     }),
 
   restoreZoomAssignment: (assignmentId: number, notes?: string) =>

@@ -82,6 +82,8 @@ export interface ImportedLecture {
 export type ProductionStatus =
   | 'pending'
   | 'in_progress'
+  | 'processing'
+  | 'editing'
   | 'uploaded_to_vimeo'
   | 'needs_attention'
   | 'completed';
@@ -133,6 +135,8 @@ export interface ProductionCounts {
   total: number;
   pending: number;
   in_progress: number;
+  processing?: number;
+  editing?: number;
   uploaded_to_vimeo: number;
   needs_attention: number;
   completed: number;
@@ -174,8 +178,14 @@ export interface HandoverSummary {
   total_uploaded_to_vimeo: number;
   total_pending: number;
   total_in_progress: number;
+  total_processing?: number;
+  total_editing?: number;
   total_needs_attention: number;
   total_unfinished: number;
+  new_mxc_imports_count?: number;
+  zoom_created_count?: number;
+  zoom_sent_count?: number;
+  zoom_not_sent_count?: number;
   unfinished_items: Array<{
     production_id: number;
     lecture_id: number;
@@ -395,6 +405,11 @@ export interface ZoomLectureRow {
   status_label: string;
   zoom_room_number: number | null;
   meeting_url: string;
+  instructor_contact?: string;
+  link_sent_to_instructor?: boolean;
+  link_sent_at?: string | null;
+  link_sent_by_name?: string;
+  notification_state?: 'not_created' | 'created_not_sent' | 'sent_to_instructor';
   notes: string;
   created_by_name: string;
   updated_by_name: string;
@@ -409,6 +424,8 @@ export interface ZoomDashboardResponse {
   summary: {
     total_lectures: number;
     created: number;
+    sent_to_instructor?: number;
+    created_not_sent?: number;
     pending: number;
     needs_update: number;
     cancelled: number;
@@ -443,7 +460,23 @@ export interface ZoomReportData {
     zoom_room_number: number;
     course_title: string;
     lecture_number: string;
+    instructor_name?: string;
     meeting_url: string;
+    link_sent_to_instructor?: boolean;
+  }>;
+  sent_links?: Array<{
+    lecture_id: number;
+    zoom_room_number: number;
+    course_title: string;
+    lecture_number: string;
+    instructor_name?: string;
+    meeting_url: string;
+  }>;
+  unsent_links?: Array<{
+    lecture_id: number;
+    zoom_room_number: number;
+    course_title: string;
+    lecture_number: string;
   }>;
   pending_links?: Array<{
     lecture_id: number;
@@ -565,4 +598,44 @@ export interface AdminAnalytics {
     avg_report_completion: number;
     last_report_at: string | null;
   }>;
+}
+
+export interface DailyClosureRemainingLecture {
+  lecture_id: number;
+  production_id: number | null;
+  operational_date: string;
+  course_name: string;
+  course_identifier: string;
+  display_course_title: string;
+  lecture_number: string;
+  instructor_name: string;
+  status: ProductionStatus | 'not_in_production';
+  status_label: string;
+  responsible_user_id: number | null;
+  responsible_user_name: string;
+  vimeo_url: string;
+  production_notes: string;
+}
+
+export interface DailyClosureStatus {
+  target_operational_date: string;
+  previous_operational_date: string;
+  unclosed_dates: string[];
+  total_lectures_count: number;
+  completed_lectures_count: number;
+  uncompleted_lectures_count: number;
+  total_blocking_uncompleted_count: number;
+  is_closed: boolean;
+  can_import: boolean;
+  blocking_reason: string | null;
+  status_breakdown: {
+    not_in_production: number;
+    pending: number;
+    in_progress: number;
+    processing: number;
+    editing: number;
+    uploaded_to_vimeo: number;
+    needs_attention: number;
+  };
+  remaining_lectures: DailyClosureRemainingLecture[];
 }

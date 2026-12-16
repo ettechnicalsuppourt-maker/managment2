@@ -29,6 +29,11 @@ class LectureZoomAssignment extends Model
         'lecture_id',
         'zoom_room_number',
         'meeting_url',
+        'instructor_name',
+        'instructor_contact',
+        'link_sent_to_instructor',
+        'link_sent_at',
+        'link_sent_by_user_id',
         'status',
         'operational_date',
         'lecture_date',
@@ -44,6 +49,8 @@ class LectureZoomAssignment extends Model
     {
         return [
             'zoom_room_number' => 'integer',
+            'link_sent_to_instructor' => 'boolean',
+            'link_sent_at' => 'datetime',
             'operational_date' => 'date:Y-m-d',
             'lecture_date' => 'date:Y-m-d',
             'cancelled_at' => 'datetime',
@@ -63,6 +70,20 @@ class LectureZoomAssignment extends Model
     public function updatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'updated_by_user_id');
+    }
+
+    public function linkSentBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'link_sent_by_user_id');
+    }
+
+    public function notificationState(): string
+    {
+        if ($this->status !== self::STATUS_CREATED && $this->status !== self::STATUS_NEEDS_UPDATE) {
+            return 'not_created';
+        }
+
+        return $this->link_sent_to_instructor ? 'sent_to_instructor' : 'created_not_sent';
     }
 
     public function activities(): HasMany
