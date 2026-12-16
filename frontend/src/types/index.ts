@@ -566,6 +566,8 @@ export interface ShiftReport {
   include_pending: boolean;
   status: 'saved' | 'shared_whatsapp';
   shared_via_whatsapp_at: string | null;
+  is_shift_locked?: boolean;
+  unlocked_at?: string | null;
   whatsapp_url: string;
   created_at: string;
 }
@@ -612,6 +614,9 @@ export interface AdminAnalytics {
     pending_tasks: number;
     completion_rate: number;
     reports_today_count: number;
+    is_locked?: boolean;
+    locked_at?: string | null;
+    locked_by_name?: string | null;
   }>;
   employee_performance: Array<{
     user_id: number;

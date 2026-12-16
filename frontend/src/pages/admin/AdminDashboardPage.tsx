@@ -9,7 +9,9 @@ import {
   FileText,
   Layers,
   Loader2,
+  Lock,
   TrendingUp,
+  Unlock,
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
@@ -24,6 +26,7 @@ export function AdminDashboardPage() {
   const [date, setDate] = useState<string>('');
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [unlockingShiftId, setUnlockingShiftId] = useState<number | null>(null);
 
   const loadAnalytics = useCallback(
     async (targetDate?: string) => {
@@ -48,6 +51,20 @@ export function AdminDashboardPage() {
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
     void loadAnalytics(newDate);
+  };
+
+  const handleUnlockShift = async (shiftId: number) => {
+    if (!analytics) return;
+    setUnlockingShiftId(shiftId);
+    try {
+      const res = await api.unlockAdminShift(shiftId, analytics.date);
+      toast(res.message, 'success');
+      await loadAnalytics(analytics.date);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'تعذر إعادة فتح الشيفت للتعديل.', 'error');
+    } finally {
+      setUnlockingShiftId(null);
+    }
   };
 
   if (loading && !analytics) {
@@ -248,6 +265,35 @@ export function AdminDashboardPage() {
                   <p className="text-slate-500">التقارير</p>
                   <p className="font-extrabold text-blue-700">{sp.reports_today_count}</p>
                 </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3">
+                {sp.is_locked ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
+                      <Lock className="h-3 w-3" />
+                      <span>مغلق بعد حفظ التقرير</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={unlockingShiftId === sp.shift_id}
+                      onClick={() => void handleUnlockShift(sp.shift_id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60"
+                    >
+                      {unlockingShiftId === sp.shift_id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Unlock className="h-3 w-3" />
+                      )}
+                      <span>السماح بالتعديل (فتح الشيفت)</span>
+                    </button>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                    <Unlock className="h-3 w-3" />
+                    <span>مفتوح للتعديل</span>
+                  </span>
+                )}
               </div>
             </div>
           ))}

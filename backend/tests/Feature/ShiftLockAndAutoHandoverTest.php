@@ -230,14 +230,28 @@ class ShiftLockAndAutoHandoverTest extends TestCase
             ->assertJsonPath('incoming_handover.notes', 'تم بدء مونتاج PMP 900 لاستكمال الرفع في الشيفت الليلي.');
 
         // ---------------------------------------------------------------------
-        // 4. ADMIN can unlock Evening Shift so Team Leader can edit again
+        // 4. ADMIN sees locked shift in Analytics & Reports and can unlock it so Team Leader edits normally
         // ---------------------------------------------------------------------
+        $analyticsLocked = $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/admin/analytics?date={$date}")
+            ->assertOk()
+            ->json('shift_performance');
+        $eveningPerfLocked = collect($analyticsLocked)->firstWhere('code', 'evening');
+        $this->assertTrue($eveningPerfLocked['is_locked']);
+
         $this->actingAs($admin, 'sanctum')
             ->postJson("/api/admin/shifts/{$eveningShift->id}/unlock", [
                 'operational_date' => $date,
             ])
             ->assertOk()
             ->assertJsonPath('unlocked_count', 1);
+
+        $analyticsUnlocked = $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/admin/analytics?date={$date}")
+            ->assertOk()
+            ->json('shift_performance');
+        $eveningPerfUnlocked = collect($analyticsUnlocked)->firstWhere('code', 'evening');
+        $this->assertFalse($eveningPerfUnlocked['is_locked']);
 
         $this->actingAs($eveningLead, 'sanctum')
             ->postJson("/api/production/{$production->id}/vimeo", [

@@ -5,9 +5,11 @@ import {
   Eye,
   FileText,
   Loader2,
+  Lock,
   MessageCircle,
   RotateCcw,
   Search,
+  Unlock,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { ReportPreviewModal } from '../../components/ReportPreviewModal';
@@ -23,6 +25,7 @@ export function AdminReportsPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [unlockingReportId, setUnlockingReportId] = useState<number | null>(null);
   const [selectedReport, setSelectedReport] = useState<ShiftReport | null>(null);
 
   // Filters
@@ -95,6 +98,19 @@ export function AdminReportsPage() {
       toast('تم نسخ نص التقرير إلى الحافظة.', 'success');
     } else {
       toast('تعذر نسخ التقرير.', 'error');
+    }
+  };
+
+  const handleUnlockShift = async (report: ShiftReport) => {
+    setUnlockingReportId(report.id);
+    try {
+      const res = await api.unlockAdminShift(report.shift_id, report.report_date);
+      toast(res.message, 'success');
+      await loadReports();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'تعذر إعادة فتح الشيفت للتعديل.', 'error');
+    } finally {
+      setUnlockingReportId(null);
     }
   };
 
@@ -246,22 +262,51 @@ export function AdminReportsPage() {
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5">
-                      <span
-                        className={cn(
-                          'inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold',
-                          report.status === 'shared_whatsapp'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-blue-100 text-navy-800'
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold',
+                            report.status === 'shared_whatsapp'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-100 text-navy-800'
+                          )}
+                        >
+                          {report.status === 'shared_whatsapp' ? 'تمت المشاركة' : 'محفوظ'}
+                        </span>
+                        {report.is_shift_locked ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                            <Lock className="h-3 w-3" />
+                            <span>الشيفت مغلق</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                            <Unlock className="h-3 w-3" />
+                            <span>مفتوح للتعديل</span>
+                          </span>
                         )}
-                      >
-                        {report.status === 'shared_whatsapp' ? 'تمت المشاركة' : 'محفوظ'}
-                      </span>
+                      </div>
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-xs text-slate-500">
                       {formatArabicDateTime(report.created_at)}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5">
                       <div className="flex items-center justify-center gap-1.5">
+                        {report.is_shift_locked && (
+                          <button
+                            type="button"
+                            disabled={unlockingReportId === report.id}
+                            onClick={() => void handleUnlockShift(report)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-60"
+                            title="السماح للشيفت باستكمال التعديل لهذا اليوم"
+                          >
+                            {unlockingReportId === report.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Unlock className="h-3.5 w-3.5" />
+                            )}
+                            <span>فتح التعديل</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedReport(report)}

@@ -42,6 +42,8 @@ class ReportController extends Controller
                 'include_pending' => (bool) $report->include_pending,
                 'status' => $report->status,
                 'shared_via_whatsapp_at' => $report->shared_via_whatsapp_at?->toIso8601String(),
+                'is_shift_locked' => $report->unlocked_at === null,
+                'unlocked_at' => $report->unlocked_at?->toIso8601String(),
                 'whatsapp_url' => $this->reportGenerator->buildWhatsAppUrl($report->report_content),
                 'created_at' => $report->created_at?->toIso8601String(),
             ];

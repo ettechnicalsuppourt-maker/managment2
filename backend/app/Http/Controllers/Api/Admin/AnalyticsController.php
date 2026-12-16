@@ -37,7 +37,10 @@ class AnalyticsController extends Controller
             ->where('is_completed', true)
             ->get();
 
-        $reportsToday = ShiftReport::whereDate('report_date', $targetDate)->get();
+        $reportsToday = ShiftReport::with('user:id,name')
+            ->whereDate('report_date', $targetDate)
+            ->orderByDesc('id')
+            ->get();
 
         // Build per-shift performance comparison
         $totalExpectedToday = 0;
@@ -76,6 +79,9 @@ class AnalyticsController extends Controller
             $totalExpectedToday += $expectedForShift;
             $totalCompletedToday += $completedForShift;
 
+            $shiftReportsToday = $reportsToday->where('shift_id', $shift->id);
+            $activeLockReport = $shiftReportsToday->first(fn (ShiftReport $r) => $r->unlocked_at === null);
+
             return [
                 'shift_id' => $shift->id,
                 'shift_name' => $shift->name,
@@ -88,7 +94,10 @@ class AnalyticsController extends Controller
                 'expected_tasks' => $expectedForShift,
                 'pending_tasks' => $pendingForShift,
                 'completion_rate' => $rate,
-                'reports_today_count' => $reportsToday->where('shift_id', $shift->id)->count(),
+                'reports_today_count' => $shiftReportsToday->count(),
+                'is_locked' => $activeLockReport !== null,
+                'locked_at' => $activeLockReport?->created_at?->toIso8601String(),
+                'locked_by_name' => $activeLockReport?->user?->name,
             ];
         })->values();
 
