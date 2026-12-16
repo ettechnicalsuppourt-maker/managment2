@@ -27,7 +27,11 @@ class ZoomAssignmentService
             return null;
         }
 
-        if (! preg_match('/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/', $clean, $m)) {
+        // Normalize Arabic AM/PM markers
+        $clean = str_replace(['صباحاً', 'صباحا', 'ص'], 'AM', $clean);
+        $clean = str_replace(['مساءً', 'مساءا', 'مساء', 'م'], 'PM', $clean);
+
+        if (! preg_match('/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/', $clean, $m)) {
             return null;
         }
 
@@ -228,23 +232,10 @@ class ZoomAssignmentService
                 continue;
             }
 
-            $hasOverlap = false;
-            foreach ($roomAssignments as $existing) {
-                $existingInstructor = $existing->instructor_name ?: ($existing->lecture?->instructor_name ?? '');
-                if ($this->isSameInstructorAndTime($instructorName, $startTime, $endTime, $existingInstructor, $existing->start_time, $existing->end_time)) {
-                    continue;
-                }
-                if ($this->timesOverlap($startTime, $endTime, $existing->start_time, $existing->end_time)) {
-                    $hasOverlap = true;
-                    break;
-                }
-            }
-            if (! $hasOverlap) {
-                $available[] = [
-                    'room_number' => $room->room_number,
-                    'name' => $room->name,
-                ];
-            }
+            $available[] = [
+                'room_number' => $room->room_number,
+                'name' => $room->name,
+            ];
         }
 
         return $available;
@@ -364,30 +355,6 @@ class ZoomAssignmentService
                             'zoom_room_number' => $roomNumber,
                             'max_capacity' => self::MAX_MEETINGS_PER_ROOM,
                             'current_count' => $existingSlotKeys->count(),
-                        ],
-                        'available_rooms' => $suggested,
-                    ];
-                }
-
-                $conflict = $this->findConflict($roomNumber, $lectureDate, $startTime, $endTime, $lecture->id, $effectiveInstructor);
-                if ($conflict !== null) {
-                    $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id, $effectiveInstructor);
-                    $conflictTitle = $conflict->lecture?->displayCourseTitle() ?? "Lecture #{$conflict->lecture_id}";
-                    $conflictTime = trim(($conflict->start_time ?? '').' - '.($conflict->end_time ?? ''), ' -');
-
-                    return [
-                        'ok' => false,
-                        'status' => 409,
-                        'message' => "تعارض في روم Zoom {$roomNumber}: الروم محجوز حالياً لمحاضرة «{$conflictTitle}» ({$conflictTime}).",
-                        'conflict' => [
-                            'assignment_id' => $conflict->id,
-                            'lecture_id' => $conflict->lecture_id,
-                            'course_title' => $conflictTitle,
-                            'lecture_number' => $conflict->lecture?->lecture_number ?? '',
-                            'lecture_date' => $conflict->lecture_date?->format('Y-m-d') ?? $lectureDate,
-                            'start_time' => $conflict->start_time ?? '',
-                            'end_time' => $conflict->end_time ?? '',
-                            'zoom_room_number' => $conflict->zoom_room_number,
                         ],
                         'available_rooms' => $suggested,
                     ];
@@ -613,22 +580,31 @@ class ZoomAssignmentService
 
             if ($locked->zoom_room_number !== null) {
                 $restoreInstructor = $locked->instructor_name ?: ($locked->lecture?->instructor_name ?? '');
-                $conflict = $this->findConflict(
-                    (int) $locked->zoom_room_number,
-                    $lectureDate,
-                    $locked->start_time,
-                    $locked->end_time,
-                    $locked->lecture_id,
-                    $restoreInstructor
-                );
-                if ($conflict !== null) {
+                $roomActiveAssignments = LectureZoomAssignment::with('lecture')
+                    ->where('zoom_room_number', (int) $locked->zoom_room_number)
+                    ->whereDate('lecture_date', $lectureDate)
+                    ->whereIn('status', LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES)
+                    ->where('lecture_id', '!=', $locked->lecture_id)
+                    ->lockForUpdate()
+                    ->get();
+
+                $restoreSlotKey = $this->slotKeyFor($restoreInstructor, $locked->start_time, $locked->end_time, $locked->lecture_id);
+                $existingSlotKeys = $roomActiveAssignments
+                    ->map(fn (LectureZoomAssignment $a) => $this->slotKeyFor(
+                        $a->instructor_name ?: ($a->lecture?->instructor_name ?? ''),
+                        $a->start_time,
+                        $a->end_time,
+                        $a->lecture_id
+                    ))
+                    ->unique();
+
+                if (! $existingSlotKeys->contains($restoreSlotKey) && $existingSlotKeys->count() >= self::MAX_MEETINGS_PER_ROOM) {
                     $suggested = $this->suggestAvailableRooms($lectureDate, $locked->start_time, $locked->end_time, $locked->lecture_id, $restoreInstructor);
-                    $conflictTitle = $conflict->lecture?->displayCourseTitle() ?? "Lecture #{$conflict->lecture_id}";
 
                     return [
                         'ok' => false,
                         'status' => 409,
-                        'message' => "لا يمكن الاستعادة لأن روم Zoom {$locked->zoom_room_number} أصبح محجوزاً لمحاضرة «{$conflictTitle}».",
+                        'message' => "لا يمكن الاستعادة لأن روم Zoom {$locked->zoom_room_number} وصل للحد الأقصى (خانتان).",
                         'available_rooms' => $suggested,
                     ];
                 }
@@ -723,12 +699,29 @@ class ZoomAssignmentService
                     ?? $lockedAssign->operational_date?->format('Y-m-d')
                     ?? now()->toDateString();
                 $undoInstructor = $prev['instructor_name'] ?? $lockedAssign->instructor_name ?: ($lockedAssign->lecture?->instructor_name ?? '');
-                $conflict = $this->findConflict((int) $targetRoom, $lectureDate, $lockedAssign->start_time, $lockedAssign->end_time, $lockedAssign->lecture_id, $undoInstructor);
-                if ($conflict !== null) {
+                $roomActiveAssignments = LectureZoomAssignment::with('lecture')
+                    ->where('zoom_room_number', (int) $targetRoom)
+                    ->whereDate('lecture_date', $lectureDate)
+                    ->whereIn('status', LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES)
+                    ->where('lecture_id', '!=', $lockedAssign->lecture_id)
+                    ->lockForUpdate()
+                    ->get();
+
+                $undoSlotKey = $this->slotKeyFor($undoInstructor, $lockedAssign->start_time, $lockedAssign->end_time, $lockedAssign->lecture_id);
+                $existingSlotKeys = $roomActiveAssignments
+                    ->map(fn (LectureZoomAssignment $a) => $this->slotKeyFor(
+                        $a->instructor_name ?: ($a->lecture?->instructor_name ?? ''),
+                        $a->start_time,
+                        $a->end_time,
+                        $a->lecture_id
+                    ))
+                    ->unique();
+
+                if (! $existingSlotKeys->contains($undoSlotKey) && $existingSlotKeys->count() >= self::MAX_MEETINGS_PER_ROOM) {
                     return [
                         'ok' => false,
                         'status' => 409,
-                        'message' => "لا يمكن التراجع لأن روم Zoom {$targetRoom} أصبح مشغولاً بمحاضرة أخرى.",
+                        'message' => "لا يمكن التراجع لأن روم Zoom {$targetRoom} وصل للحد الأقصى (خانتان).",
                     ];
                 }
             }

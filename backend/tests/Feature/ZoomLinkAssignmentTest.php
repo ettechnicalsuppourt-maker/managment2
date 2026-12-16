@@ -70,29 +70,7 @@ class ZoomLinkAssignmentTest extends TestCase
             ->assertJsonPath('assignment.zoom_room_number', 0)
             ->assertJsonPath('assignment.status', LectureZoomAssignment::STATUS_CREATED);
 
-        // 3. Overlapping conflict: assigning Zoom 0 to L2 (same 06:00 PM - 09:00 PM) MUST be blocked with 409 + suggested rooms
-        $conflictRes = $this->actingAs($nightLead, 'sanctum')
-            ->postJson("/api/zoom/lectures/{$l2->id}/assign", [
-                'zoom_room_number' => 0,
-                'meeting_url' => 'https://us06web.zoom.us/j/2222222222',
-            ])
-            ->assertStatus(409)
-            ->assertJsonPath('conflict.lecture_id', $l1->id);
-
-        $availableNums = collect($conflictRes->json('available_rooms'))->pluck('room_number')->all();
-        $this->assertNotContains(0, $availableNums);
-        $this->assertContains(11, $availableNums);
-
-        // 2. Assign Zoom 11 to L2 -> succeeds
-        $this->actingAs($nightLead, 'sanctum')
-            ->postJson("/api/zoom/lectures/{$l2->id}/assign", [
-                'zoom_room_number' => 11,
-                'meeting_url' => 'https://us06web.zoom.us/j/2222222222',
-            ])
-            ->assertCreated()
-            ->assertJsonPath('assignment.zoom_room_number', 11);
-
-        // 4. Reuse Zoom 0 for non-overlapping L3 (09:00 PM - 11:00 PM) -> succeeds!
+        // 2. Assign Zoom 0 to L3 as the 2nd slot -> succeeds! (Max 2 slots per Zoom room)
         $this->actingAs($nightLead, 'sanctum')
             ->postJson("/api/zoom/lectures/{$l3->id}/assign", [
                 'zoom_room_number' => 0,
@@ -100,6 +78,28 @@ class ZoomLinkAssignmentTest extends TestCase
             ])
             ->assertCreated()
             ->assertJsonPath('assignment.zoom_room_number', 0);
+
+        // 3. Capacity limit: assigning a 3rd distinct slot (L2) to Zoom 0 MUST be blocked with 409 + suggested rooms
+        $conflictRes = $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$l2->id}/assign", [
+                'zoom_room_number' => 0,
+                'meeting_url' => 'https://us06web.zoom.us/j/2222222222',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('conflict.reason', 'room_capacity_reached');
+
+        $availableNums = collect($conflictRes->json('available_rooms'))->pluck('room_number')->all();
+        $this->assertNotContains(0, $availableNums);
+        $this->assertContains(11, $availableNums);
+
+        // 4. Assign Zoom 11 to L2 -> succeeds
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$l2->id}/assign", [
+                'zoom_room_number' => 11,
+                'meeting_url' => 'https://us06web.zoom.us/j/2222222222',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('assignment.zoom_room_number', 11);
 
         // 5. Edit Zoom assignment on L2 (update URL & room to Zoom 1)
         $this->actingAs($nightLead, 'sanctum')
