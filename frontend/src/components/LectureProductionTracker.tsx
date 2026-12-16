@@ -124,6 +124,7 @@ export function LectureProductionTracker({
     try {
       const [queueRes, handoverRes] = await Promise.all([
         api.getProductionQueue({
+          operational_date: operationalDate,
           status: statusFilter,
           shift_id: isAdmin ? shiftId : undefined,
           search: searchQuery.trim() || undefined,

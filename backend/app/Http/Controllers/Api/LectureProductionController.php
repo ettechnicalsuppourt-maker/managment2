@@ -49,9 +49,11 @@ class LectureProductionController extends Controller
             }
         }
 
+        $filterDate = null;
         if ($date = $request->query('operational_date')) {
             if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-                $query->whereDate('operational_date', $date);
+                $filterDate = $date;
+                $query->whereDate('operational_date', $filterDate);
             }
         }
 
@@ -74,8 +76,12 @@ class LectureProductionController extends Controller
             ->orderBy('id')
             ->get();
 
-        // Compute global queue counters (never filtered out so badges stay accurate)
-        $allItems = LectureProduction::select(['id', 'status', 'assigned_to_user_id', 'submitted_at'])->get();
+        // Compute queue counters scoped to the selected operational date (so each day is isolated)
+        $countsQuery = LectureProduction::select(['id', 'status', 'assigned_to_user_id', 'submitted_at']);
+        if ($filterDate !== null) {
+            $countsQuery->whereDate('operational_date', $filterDate);
+        }
+        $allItems = $countsQuery->get();
         $counts = [
             'total' => $allItems->count(),
             'pending' => $allItems->where('status', LectureProduction::STATUS_PENDING)->count(),

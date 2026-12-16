@@ -270,14 +270,9 @@ class LectureProductionService
             'uploadedBy:id,name,username',
         ]);
 
-        // Include all unfinished records across calendar days PLUS finished records for the operational date (or all if null)
+        // Scope handover summary strictly to the selected operational date so each day stays isolated
         if ($operationalDate !== null) {
-            $query->where(function ($q) use ($operationalDate) {
-                $q->whereIn('status', LectureProduction::UNFINISHED_STATUSES)
-                    ->orWhereDate('operational_date', $operationalDate)
-                    ->orWhereDate('uploaded_at', $operationalDate)
-                    ->orWhereDate('completed_at', $operationalDate);
-            });
+            $query->whereDate('operational_date', $operationalDate);
         }
 
         $items = $query->orderBy('operational_date')->orderBy('id')->get();
@@ -432,11 +427,18 @@ class LectureProductionService
             ];
         }
 
-        // Evening Shift Report
+        // Evening Shift Report (strictly scoped to $reportDate so yesterday's lectures never leak into today's 4 PM shift)
+        $eveningDayItems = $allRelevant
+            ->filter(fn (LectureProduction $p) => $p->operational_date?->format('Y-m-d') === $reportDate)
+            ->values();
+
         $eveningUploadEvents = $unreportedUploadActivities
-            ->filter(function (LectureProductionActivity $act) use ($shift) {
+            ->filter(function (LectureProductionActivity $act) use ($shift, $reportDate) {
                 $p = $act->production;
                 if (! $p || ! in_array($p->status, [LectureProduction::STATUS_UPLOADED_TO_VIMEO, LectureProduction::STATUS_COMPLETED], true)) {
+                    return false;
+                }
+                if ($p->operational_date?->format('Y-m-d') !== $reportDate && $act->created_at?->format('Y-m-d') !== $reportDate) {
                     return false;
                 }
                 $byEvening = (int) ($act->shift_id ?? 0) === (int) $shift->id
@@ -449,9 +451,9 @@ class LectureProductionService
 
         // STRICT ACTIVITY-BASED RULE:
         // "المحاضرات التي تم العمل عليها" includes ONLY lectures actively in processing/editing/in_progress/needs_attention
-        // worked on by Evening Shift. It NEVER duplicates lectures already uploaded to Vimeo or completed,
-        // and NEVER includes untouched pending lectures.
-        $workedOn = $allRelevant
+        // worked on by Evening Shift on this operational date. It NEVER duplicates lectures already uploaded to Vimeo or completed,
+        // and NEVER includes untouched pending lectures or yesterday's lectures.
+        $workedOn = $eveningDayItems
             ->filter(function (LectureProduction $p) use ($shift) {
                 if (! in_array($p->status, array_merge(LectureProduction::ACTIVE_WORK_STATUSES, [LectureProduction::STATUS_NEEDS_ATTENTION]), true)) {
                     return false;
@@ -467,8 +469,8 @@ class LectureProductionService
             ->values()
             ->all();
 
-        // Remaining for next shift: strictly unfinished (excludes uploaded_to_vimeo and completed!)
-        $remainingForNextShift = $allRelevant
+        // Remaining for next shift: strictly unfinished for this operational date (excludes uploaded_to_vimeo, completed, and prior days!)
+        $remainingForNextShift = $eveningDayItems
             ->filter(fn (LectureProduction $p) => in_array($p->status, LectureProduction::UNFINISHED_STATUSES, true))
             ->map(fn (LectureProduction $p) => $this->formatForReport($p))
             ->values()
