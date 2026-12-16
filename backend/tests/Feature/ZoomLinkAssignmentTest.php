@@ -42,7 +42,7 @@ class ZoomLinkAssignmentTest extends TestCase
                 'course_name' => $name,
                 'course_identifier' => $id,
                 'lecture_number' => $lecNum,
-                'instructor_name' => 'محاضر',
+                'instructor_name' => "محاضر {$id}",
                 'lecture_date' => '2026-12-15',
                 'operational_date' => '2026-12-15',
                 'start_time' => $start,
@@ -190,5 +190,105 @@ class ZoomLinkAssignmentTest extends TestCase
             'action' => LectureZoomActivity::ACTION_ROLLBACK,
             'reversed_activity_id' => $latestAct->id,
         ]);
+    }
+
+    public function test_same_instructor_and_time_courses_merge_into_one_zoom_slot_with_max_two_slots_per_room(): void
+    {
+        $nightLead = User::where('username', 'night_lead')->firstOrFail();
+
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/mxc/lectures/import', [
+                'operational_date' => '2026-12-17',
+                'submit_to_production' => false,
+                'lectures' => [
+                    [
+                        'course_name' => 'CMRP',
+                        'course_identifier' => '81',
+                        'lecture_number' => 'Lecture 5',
+                        'instructor_name' => 'أحمد علي',
+                        'lecture_date' => '2026-12-17',
+                        'start_time' => '06:00 PM',
+                        'end_time' => '09:00 PM',
+                        'review_status' => 'confirmed',
+                    ],
+                    [
+                        'course_name' => 'CMRP',
+                        'course_identifier' => '82',
+                        'lecture_number' => 'Lecture 5',
+                        'instructor_name' => 'احمد علي',
+                        'lecture_date' => '2026-12-17',
+                        'start_time' => '06:00 PM',
+                        'end_time' => '09:00 PM',
+                        'review_status' => 'confirmed',
+                    ],
+                    [
+                        'course_name' => 'PMP',
+                        'course_identifier' => '600',
+                        'lecture_number' => 'Lecture 2',
+                        'instructor_name' => 'محمود حسن',
+                        'lecture_date' => '2026-12-17',
+                        'start_time' => '09:00 PM',
+                        'end_time' => '11:00 PM',
+                        'review_status' => 'confirmed',
+                    ],
+                    [
+                        'course_name' => 'SIGMA',
+                        'course_identifier' => '70',
+                        'lecture_number' => 'Lecture 1',
+                        'instructor_name' => 'سارة عادل',
+                        'lecture_date' => '2026-12-17',
+                        'start_time' => '01:00 PM',
+                        'end_time' => '03:00 PM',
+                        'review_status' => 'confirmed',
+                    ],
+                ],
+            ])
+            ->assertCreated();
+
+        [$c1, $c2, $c3, $c4] = Lecture::whereDate('operational_date', '2026-12-17')->orderBy('id')->get();
+
+        // Assign c1 & c2 (same instructor + same time) to Zoom 0 -> BOTH succeed & merge into 1 slot!
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$c1->id}/assign", ['zoom_room_number' => 0])
+            ->assertCreated();
+
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$c2->id}/assign", ['zoom_room_number' => 0])
+            ->assertCreated();
+
+        // Dashboard shows Zoom 0 has ONLY 1 occupied slot (merged 2 courses)
+        $dash1 = $this->actingAs($nightLead, 'sanctum')
+            ->getJson('/api/zoom/dashboard?date=2026-12-17')
+            ->assertOk()
+            ->json('rooms.0');
+
+        $this->assertSame(1, $dash1['assignments_count']);
+        $this->assertTrue($dash1['assignments'][0]['is_merged']);
+        $this->assertSame(2, $dash1['assignments'][0]['merged_count']);
+        $this->assertSame('CMRP 81 + CMRP 82', $dash1['assignments'][0]['course_title']);
+
+        // Assign c3 (different time) to Zoom 0 -> succeeds as slot #2!
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$c3->id}/assign", ['zoom_room_number' => 0])
+            ->assertCreated();
+
+        // Assign c4 (3rd distinct slot) to Zoom 0 -> REJECTED (409 room_capacity_reached)!
+        $this->actingAs($nightLead, 'sanctum')
+            ->postJson("/api/zoom/lectures/{$c4->id}/assign", ['zoom_room_number' => 0])
+            ->assertStatus(409)
+            ->assertJsonPath('conflict.reason', 'room_capacity_reached');
+
+        // Night Shift WhatsApp report merges c1 + c2 on ONE single line
+        $reportText = (string) $this->actingAs($nightLead, 'sanctum')
+            ->postJson('/api/reports', [
+                'report_date' => '2026-12-17',
+                'include_pending' => false,
+                'channel' => 'saved',
+            ])
+            ->assertCreated()
+            ->json('report.report_content');
+
+        $this->assertStringContainsString('ZOOM (0) 👉 CMRP 81 + CMRP 82 - Lecture 5', $reportText);
+        $this->assertStringContainsString('ZOOM (0) 👉 PMP 600 - Lecture 2', $reportText);
     }
 }

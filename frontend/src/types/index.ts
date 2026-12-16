@@ -386,6 +386,9 @@ export interface ZoomRoomAvailability {
     meeting_url: string;
     status: ZoomAssignmentStatus;
     created_by_name: string;
+    is_merged?: boolean;
+    merged_count?: number;
+    merged_courses?: string[];
   }>;
 }
 

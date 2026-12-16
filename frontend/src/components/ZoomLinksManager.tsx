@@ -319,9 +319,19 @@ export function ZoomLinksManager({
                           key={a.assignment_id}
                           className="rounded bg-white/90 px-1.5 py-1 text-[10px] shadow-2xs"
                         >
-                          <p className="truncate font-bold text-slate-800" dir="ltr">
-                            {a.course_title}
-                          </p>
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="truncate font-bold text-slate-800" dir="ltr" title={a.course_title}>
+                              {a.course_title}
+                            </p>
+                            {a.is_merged && (
+                              <span className="shrink-0 rounded bg-indigo-100 px-1 py-0.2 text-[9px] font-extrabold text-indigo-800">
+                                مدمج ({a.merged_count})
+                              </span>
+                            )}
+                          </div>
+                          {a.instructor_name && (
+                            <p className="truncate text-[9px] text-slate-600">{a.instructor_name}</p>
+                          )}
                           <p className="text-slate-500" dir="ltr">
                             {a.start_time && a.end_time ? `${a.start_time} – ${a.end_time}` : '—'}
                           </p>

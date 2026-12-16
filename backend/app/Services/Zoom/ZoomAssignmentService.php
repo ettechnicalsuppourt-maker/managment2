@@ -77,14 +77,87 @@ class ZoomAssignmentService
     }
 
     /**
+     * Normalize an instructor name for reliable Arabic/English joint-session matching.
+     */
+    public function normalizeInstructorName(?string $name): string
+    {
+        if ($name === null) {
+            return '';
+        }
+        $clean = mb_strtolower(trim($name), 'UTF-8');
+        if ($clean === '') {
+            return '';
+        }
+        $clean = str_replace(['أ', 'إ', 'آ'], 'ا', $clean);
+        $clean = str_replace(['ة'], 'ه', $clean);
+        $clean = str_replace(['ى'], 'ي', $clean);
+        $clean = preg_replace('/\s+/u', ' ', $clean) ?? $clean;
+
+        return trim($clean);
+    }
+
+    /**
+     * Two lectures form a single combined/joint session slot when they share
+     * the exact same instructor AND the exact same start/end time.
+     */
+    public function isSameInstructorAndTime(
+        ?string $instructorA,
+        ?string $startA,
+        ?string $endA,
+        ?string $instructorB,
+        ?string $startB,
+        ?string $endB
+    ): bool {
+        $normA = $this->normalizeInstructorName($instructorA);
+        $normB = $this->normalizeInstructorName($instructorB);
+        if ($normA === '' || $normB === '' || $normA !== $normB) {
+            return false;
+        }
+
+        $sA = $this->parseTimeToMinutes($startA);
+        $eA = $this->parseTimeToMinutes($endA);
+        $sB = $this->parseTimeToMinutes($startB);
+        $eB = $this->parseTimeToMinutes($endB);
+
+        if ($sA === null || $eA === null || $sB === null || $eB === null) {
+            return false;
+        }
+
+        return $sA === $sB && $eA === $eB;
+    }
+
+    /**
+     * Deterministic slot grouping key: courses with the same instructor & exact same time
+     * share one slot key and count as a single course/slot in the Zoom room.
+     */
+    public function slotKeyFor(
+        ?string $instructorName,
+        ?string $startTime,
+        ?string $endTime,
+        int $fallbackLectureId
+    ): string {
+        $normInst = $this->normalizeInstructorName($instructorName);
+        $s = $this->parseTimeToMinutes($startTime);
+        $e = $this->parseTimeToMinutes($endTime);
+
+        if ($normInst !== '' && $s !== null && $e !== null) {
+            return "joint|{$normInst}|{$s}|{$e}";
+        }
+
+        return "single|{$fallbackLectureId}";
+    }
+
+    /**
      * Find any overlapping active Zoom assignment in the same room on the same date.
+     * Courses with the same instructor and exact same time are treated as one joint slot (NOT a conflict).
      */
     public function findConflict(
         int $roomNumber,
         string $lectureDate,
         ?string $startTime,
         ?string $endTime,
-        ?int $excludeLectureId = null
+        ?int $excludeLectureId = null,
+        ?string $instructorName = null
     ): ?LectureZoomAssignment {
         $query = LectureZoomAssignment::with('lecture')
             ->where('zoom_room_number', $roomNumber)
@@ -98,6 +171,10 @@ class ZoomAssignmentService
         $candidates = $query->lockForUpdate()->get();
 
         foreach ($candidates as $existing) {
+            $existingInstructor = $existing->instructor_name ?: ($existing->lecture?->instructor_name ?? '');
+            if ($this->isSameInstructorAndTime($instructorName, $startTime, $endTime, $existingInstructor, $existing->start_time, $existing->end_time)) {
+                continue;
+            }
             if ($this->timesOverlap($startTime, $endTime, $existing->start_time, $existing->end_time)) {
                 return $existing;
             }
@@ -107,7 +184,8 @@ class ZoomAssignmentService
     }
 
     /**
-     * Compute all active Zoom room numbers that have NO overlapping lecture for the given date & schedule.
+     * Compute all active Zoom room numbers that have available capacity (< 2 distinct slots
+     * or can merge into an existing same-instructor+same-time slot) and NO non-joint overlap.
      *
      * @return array<int, array{room_number: int, name: string}>
      */
@@ -115,26 +193,47 @@ class ZoomAssignmentService
         string $lectureDate,
         ?string $startTime,
         ?string $endTime,
-        ?int $excludeLectureId = null
+        ?int $excludeLectureId = null,
+        ?string $instructorName = null
     ): array {
         ZoomRoom::ensureDefaultRooms();
 
         $rooms = ZoomRoom::where('is_active', true)->orderBy('sort_order')->orderBy('room_number')->get();
-        $occupied = LectureZoomAssignment::whereDate('lecture_date', $lectureDate)
+        $occupied = LectureZoomAssignment::with('lecture')
+            ->whereDate('lecture_date', $lectureDate)
             ->whereIn('status', LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES)
             ->when($excludeLectureId !== null, fn ($q) => $q->where('lecture_id', '!=', $excludeLectureId))
             ->get()
             ->groupBy('zoom_room_number');
 
+        $incomingSlotKey = $this->slotKeyFor($instructorName, $startTime, $endTime, $excludeLectureId ?? 0);
+
         $available = [];
         foreach ($rooms as $room) {
             $roomAssignments = $occupied->get($room->room_number, collect());
-            // Room capacity cap: maximum 2 active meetings per Zoom room per day
-            if ($roomAssignments->count() >= self::MAX_MEETINGS_PER_ROOM) {
+
+            $distinctSlots = $roomAssignments
+                ->map(fn (LectureZoomAssignment $a) => $this->slotKeyFor(
+                    $a->instructor_name ?: ($a->lecture?->instructor_name ?? ''),
+                    $a->start_time,
+                    $a->end_time,
+                    $a->lecture_id
+                ))
+                ->unique();
+
+            $mergesIntoExisting = $distinctSlots->contains($incomingSlotKey);
+
+            // Room capacity cap: maximum 2 distinct slots per Zoom room per day
+            if (! $mergesIntoExisting && $distinctSlots->count() >= self::MAX_MEETINGS_PER_ROOM) {
                 continue;
             }
+
             $hasOverlap = false;
             foreach ($roomAssignments as $existing) {
+                $existingInstructor = $existing->instructor_name ?: ($existing->lecture?->instructor_name ?? '');
+                if ($this->isSameInstructorAndTime($instructorName, $startTime, $endTime, $existingInstructor, $existing->start_time, $existing->end_time)) {
+                    continue;
+                }
                 if ($this->timesOverlap($startTime, $endTime, $existing->start_time, $existing->end_time)) {
                     $hasOverlap = true;
                     break;
@@ -226,35 +325,53 @@ class ZoomAssignmentService
             $startTime,
             $endTime
         ) {
-            // Check capacity (max 2 meetings per Zoom room) AND time overlap inside transaction with lockForUpdate
+            // Check capacity (max 2 distinct slots per Zoom room; same instructor + same time merges into 1 slot)
+            // AND time overlap inside transaction with lockForUpdate
+            $effectiveInstructor = ($instructorName !== null && trim($instructorName) !== '')
+                ? trim($instructorName)
+                : ($lecture->instructor_name ?? '');
+
             if (in_array($status, LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES, true)) {
-                $roomActiveCount = LectureZoomAssignment::where('zoom_room_number', $roomNumber)
+                $roomActiveAssignments = LectureZoomAssignment::with('lecture')
+                    ->where('zoom_room_number', $roomNumber)
                     ->whereDate('lecture_date', $lectureDate)
                     ->whereIn('status', LectureZoomAssignment::ACTIVE_OCCUPYING_STATUSES)
                     ->where('lecture_id', '!=', $lecture->id)
                     ->lockForUpdate()
-                    ->count();
+                    ->get();
 
-                if ($roomActiveCount >= self::MAX_MEETINGS_PER_ROOM) {
-                    $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id);
+                $incomingSlotKey = $this->slotKeyFor($effectiveInstructor, $startTime, $endTime, $lecture->id);
+                $existingSlotKeys = $roomActiveAssignments
+                    ->map(fn (LectureZoomAssignment $a) => $this->slotKeyFor(
+                        $a->instructor_name ?: ($a->lecture?->instructor_name ?? ''),
+                        $a->start_time,
+                        $a->end_time,
+                        $a->lecture_id
+                    ))
+                    ->unique();
+
+                $mergesIntoExistingSlot = $existingSlotKeys->contains($incomingSlotKey);
+
+                if (! $mergesIntoExistingSlot && $existingSlotKeys->count() >= self::MAX_MEETINGS_PER_ROOM) {
+                    $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id, $effectiveInstructor);
 
                     return [
                         'ok' => false,
                         'status' => 409,
-                        'message' => "روم Zoom {$roomNumber} وصل للحد الأقصى (محاضرتان فقط لكل روم). يرجى اختيار روم آخر متاح.",
+                        'message' => "روم Zoom {$roomNumber} وصل للحد الأقصى (خانتان / كورسان كحد أقصى لكل روم). يرجى اختيار روم آخر متاح.",
                         'conflict' => [
                             'reason' => 'room_capacity_reached',
                             'zoom_room_number' => $roomNumber,
                             'max_capacity' => self::MAX_MEETINGS_PER_ROOM,
-                            'current_count' => $roomActiveCount,
+                            'current_count' => $existingSlotKeys->count(),
                         ],
                         'available_rooms' => $suggested,
                     ];
                 }
 
-                $conflict = $this->findConflict($roomNumber, $lectureDate, $startTime, $endTime, $lecture->id);
+                $conflict = $this->findConflict($roomNumber, $lectureDate, $startTime, $endTime, $lecture->id, $effectiveInstructor);
                 if ($conflict !== null) {
-                    $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id);
+                    $suggested = $this->suggestAvailableRooms($lectureDate, $startTime, $endTime, $lecture->id, $effectiveInstructor);
                     $conflictTitle = $conflict->lecture?->displayCourseTitle() ?? "Lecture #{$conflict->lecture_id}";
                     $conflictTime = trim(($conflict->start_time ?? '').' - '.($conflict->end_time ?? ''), ' -');
 
@@ -495,15 +612,17 @@ class ZoomAssignmentService
                 ?? now()->toDateString();
 
             if ($locked->zoom_room_number !== null) {
+                $restoreInstructor = $locked->instructor_name ?: ($locked->lecture?->instructor_name ?? '');
                 $conflict = $this->findConflict(
                     (int) $locked->zoom_room_number,
                     $lectureDate,
                     $locked->start_time,
                     $locked->end_time,
-                    $locked->lecture_id
+                    $locked->lecture_id,
+                    $restoreInstructor
                 );
                 if ($conflict !== null) {
-                    $suggested = $this->suggestAvailableRooms($lectureDate, $locked->start_time, $locked->end_time, $locked->lecture_id);
+                    $suggested = $this->suggestAvailableRooms($lectureDate, $locked->start_time, $locked->end_time, $locked->lecture_id, $restoreInstructor);
                     $conflictTitle = $conflict->lecture?->displayCourseTitle() ?? "Lecture #{$conflict->lecture_id}";
 
                     return [
@@ -603,7 +722,8 @@ class ZoomAssignmentService
                 $lectureDate = $lockedAssign->lecture_date?->format('Y-m-d')
                     ?? $lockedAssign->operational_date?->format('Y-m-d')
                     ?? now()->toDateString();
-                $conflict = $this->findConflict((int) $targetRoom, $lectureDate, $lockedAssign->start_time, $lockedAssign->end_time, $lockedAssign->lecture_id);
+                $undoInstructor = $prev['instructor_name'] ?? $lockedAssign->instructor_name ?: ($lockedAssign->lecture?->instructor_name ?? '');
+                $conflict = $this->findConflict((int) $targetRoom, $lectureDate, $lockedAssign->start_time, $lockedAssign->end_time, $lockedAssign->lecture_id, $undoInstructor);
                 if ($conflict !== null) {
                     return [
                         'ok' => false,
@@ -690,25 +810,57 @@ class ZoomAssignmentService
         return $rooms->map(function (ZoomRoom $room) use ($assignments) {
             $roomItems = $assignments->get($room->room_number, collect());
 
+            // Group courses with the same instructor & exact same time into ONE single slot
+            $groupedSlots = $roomItems
+                ->groupBy(fn (LectureZoomAssignment $a) => $this->slotKeyFor(
+                    $a->instructor_name ?: ($a->lecture?->instructor_name ?? ''),
+                    $a->start_time,
+                    $a->end_time,
+                    $a->lecture_id
+                ))
+                ->map(function ($slotGroup) {
+                    /** @var LectureZoomAssignment $first */
+                    $first = $slotGroup->first();
+                    $courseTitles = $slotGroup
+                        ->map(fn (LectureZoomAssignment $a) => $a->lecture?->displayCourseTitle() ?? '')
+                        ->filter(fn ($t) => $t !== '')
+                        ->unique()
+                        ->values()
+                        ->all();
+                    $lectureNumbers = $slotGroup
+                        ->map(fn (LectureZoomAssignment $a) => trim((string) ($a->lecture?->lecture_number ?? '')))
+                        ->filter(fn ($n) => $n !== '')
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    return [
+                        'assignment_id' => $first->id,
+                        'lecture_id' => $first->lecture_id,
+                        'course_title' => implode(' + ', $courseTitles),
+                        'lecture_number' => implode(' / ', $lectureNumbers),
+                        'instructor_name' => $first->instructor_name ?: ($first->lecture?->instructor_name ?? ''),
+                        'start_time' => $first->start_time ?? '',
+                        'end_time' => $first->end_time ?? '',
+                        'meeting_url' => $first->meeting_url ?? '',
+                        'status' => $first->status,
+                        'created_by_name' => $first->createdBy?->name ?? '',
+                        'is_merged' => $slotGroup->count() > 1,
+                        'merged_count' => $slotGroup->count(),
+                        'merged_courses' => $courseTitles,
+                    ];
+                })
+                ->values()
+                ->all();
+
             return [
                 'id' => $room->id,
                 'room_number' => $room->room_number,
                 'name' => $room->name,
                 'account_label' => $room->account_label,
-                'is_occupied' => $roomItems->count() > 0,
-                'assignments_count' => $roomItems->count(),
-                'assignments' => $roomItems->map(fn (LectureZoomAssignment $a) => [
-                    'assignment_id' => $a->id,
-                    'lecture_id' => $a->lecture_id,
-                    'course_title' => $a->lecture?->displayCourseTitle() ?? '',
-                    'lecture_number' => $a->lecture?->lecture_number ?? '',
-                    'instructor_name' => $a->lecture?->instructor_name ?? '',
-                    'start_time' => $a->start_time ?? '',
-                    'end_time' => $a->end_time ?? '',
-                    'meeting_url' => $a->meeting_url ?? '',
-                    'status' => $a->status,
-                    'created_by_name' => $a->createdBy?->name ?? '',
-                ])->values()->all(),
+                'is_occupied' => count($groupedSlots) > 0,
+                'assignments_count' => count($groupedSlots),
+                'assignments' => $groupedSlots,
             ];
         })->values()->all();
     }
@@ -726,28 +878,39 @@ class ZoomAssignmentService
             ->orderBy('id')
             ->get();
 
-        $confirmed = [];
-        $sentLinks = [];
-        $unsentLinks = [];
+        $confirmedBySlot = [];
         $pending = [];
 
         foreach ($lectures as $lecture) {
             $assign = $lecture->zoomAssignment;
             if ($assign && $assign->status === LectureZoomAssignment::STATUS_CREATED && $assign->zoom_room_number !== null) {
-                $entry = [
-                    'lecture_id' => $lecture->id,
-                    'zoom_room_number' => (int) $assign->zoom_room_number,
-                    'course_title' => $lecture->displayCourseTitle(),
-                    'lecture_number' => $lecture->lecture_number ?? '',
-                    'instructor_name' => $assign->instructor_name ?: ($lecture->instructor_name ?? ''),
-                    'meeting_url' => $assign->meeting_url ?? '',
-                    'link_sent_to_instructor' => (bool) $assign->link_sent_to_instructor,
-                ];
-                $confirmed[] = $entry;
-                if ($assign->link_sent_to_instructor) {
-                    $sentLinks[] = $entry;
+                $roomNum = (int) $assign->zoom_room_number;
+                $inst = $assign->instructor_name ?: ($lecture->instructor_name ?? '');
+                $groupKey = $roomNum.'|'.$this->slotKeyFor($inst, $assign->start_time, $assign->end_time, $lecture->id);
+
+                if (! isset($confirmedBySlot[$groupKey])) {
+                    $confirmedBySlot[$groupKey] = [
+                        'lecture_id' => $lecture->id,
+                        'zoom_room_number' => $roomNum,
+                        'course_titles' => [$lecture->displayCourseTitle()],
+                        'lecture_numbers' => $lecture->lecture_number ? [$lecture->lecture_number] : [],
+                        'instructor_name' => $inst,
+                        'meeting_url' => $assign->meeting_url ?? '',
+                        'link_sent_to_instructor' => (bool) $assign->link_sent_to_instructor,
+                    ];
                 } else {
-                    $unsentLinks[] = $entry;
+                    $title = $lecture->displayCourseTitle();
+                    if (! in_array($title, $confirmedBySlot[$groupKey]['course_titles'], true)) {
+                        $confirmedBySlot[$groupKey]['course_titles'][] = $title;
+                    }
+                    if ($lecture->lecture_number && ! in_array($lecture->lecture_number, $confirmedBySlot[$groupKey]['lecture_numbers'], true)) {
+                        $confirmedBySlot[$groupKey]['lecture_numbers'][] = $lecture->lecture_number;
+                    }
+                    if ($confirmedBySlot[$groupKey]['meeting_url'] === '' && ! empty($assign->meeting_url)) {
+                        $confirmedBySlot[$groupKey]['meeting_url'] = $assign->meeting_url;
+                    }
+                    // Joint slot is considered sent only if all merged entries or at least confirmed sent
+                    $confirmedBySlot[$groupKey]['link_sent_to_instructor'] = $confirmedBySlot[$groupKey]['link_sent_to_instructor'] || (bool) $assign->link_sent_to_instructor;
                 }
             } elseif (! $assign || in_array($assign->status, [LectureZoomAssignment::STATUS_PENDING, LectureZoomAssignment::STATUS_NEEDS_UPDATE], true)) {
                 $pending[] = [
@@ -755,6 +918,28 @@ class ZoomAssignmentService
                     'course_title' => $lecture->displayCourseTitle(),
                     'lecture_number' => $lecture->lecture_number ?? '',
                 ];
+            }
+        }
+
+        $confirmed = [];
+        $sentLinks = [];
+        $unsentLinks = [];
+
+        foreach ($confirmedBySlot as $slot) {
+            $entry = [
+                'lecture_id' => $slot['lecture_id'],
+                'zoom_room_number' => $slot['zoom_room_number'],
+                'course_title' => implode(' + ', $slot['course_titles']),
+                'lecture_number' => implode(' / ', $slot['lecture_numbers']),
+                'instructor_name' => $slot['instructor_name'],
+                'meeting_url' => $slot['meeting_url'],
+                'link_sent_to_instructor' => $slot['link_sent_to_instructor'],
+            ];
+            $confirmed[] = $entry;
+            if ($entry['link_sent_to_instructor']) {
+                $sentLinks[] = $entry;
+            } else {
+                $unsentLinks[] = $entry;
             }
         }
 
